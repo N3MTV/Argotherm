@@ -1,0 +1,681 @@
+//! Fenêtre principale : vue réduite, barre compacte, vue développée. Les réglages sont dans menu.rs.
+use crate::fps_engine::Engine;
+use crate::overlay::{Config, Overlay};
+use crate::sensors::{self, Plan, Shared, Snapshot};
+use crate::widgets::{bold, rgb, sparkline};
+use argotherm_core::fps::{self, Stats};
+use argotherm_core::rows::{Row, Value};
+use argotherm_core::state::UiState;
+use argotherm_core::theme::{temp_level, Palette, PALETTES};
+use argotherm_core::text::split_value;
+use eframe::egui::{self, Align2, Color32, FontFamily, FontId, RichText, ViewportCommand as Cmd};
+use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::Sender;
+use std::sync::Arc;
+use std::time::Duration;
+
+pub const FPS_COLORS: [(&str, u32); 5] = [("Blanc", 0xffffff), ("Vert", 0x22c55e), ("Jaune", 0xfacc15), ("Rouge", 0xef4444), ("Bleu", 0x3b82f6)];
+
+/// Niveau de transparence 0..10 vers l'opacité de la fenêtre (45 % au minimum, comme l'original).
+fn opacity(level: u8) -> u8 {
+    255 - level.min(10) * 14
+}
+
+macro_rules! icons {
+    ($ctx:expr, $($cat:literal => $file:literal),*) => {{
+        let mut map = HashMap::new();
+        $(if let Ok(i) = image::load_from_memory(include_bytes!(concat!("../../assets/", $file, ".ico"))) {
+            let i = i.into_rgba8();
+            let img = egui::ColorImage::from_rgba_unmultiplied([i.width() as usize, i.height() as usize], &i);
+            map.insert($cat, $ctx.load_texture($cat, img, egui::TextureOptions::LINEAR));
+        })*
+        map
+    }};
+}
+
+pub struct App {
+    icons: HashMap<&'static str, egui::TextureHandle>,
+    pub state: UiState,
+    settings: PathBuf,
+    dir: PathBuf,
+    pub shared: Shared,
+    plan: Sender<Plan>,
+    pub open_groups: BTreeSet<String>,
+    pub maxima: HashMap<String, f64>,
+    history: HashMap<String, VecDeque<f64>>,
+    seq: u64,
+    menu: bool,
+    pub tab: usize,
+    pub confirm_reset: bool,
+    pub autostart: bool,
+    pos: Option<egui::Pos2>,
+    restored: bool,
+    size: egui::Vec2,
+    /// Facteur de taille de la vue réduite (1 ailleurs).
+    scale: f32,
+    /// Images restantes avant de vérifier que la fenêtre tient à l'écran.
+    settle: u8,
+    pub fps: Option<Engine>,
+    overlay: Option<Overlay>,
+    start_hidden: bool,
+    quit: Arc<AtomicBool>,
+    #[cfg(windows)]
+    _tray: Option<tray_icon::TrayIcon>,
+}
+
+fn plan_of(s: &UiState, open: &BTreeSet<String>, menu: bool) -> Plan {
+    let fps_on = s.show_fps || s.show_fps_compact;
+    Plan {
+        interval: Duration::from_millis(s.refresh_ms),
+        expanded: s.expanded && !menu,
+        anti_lag: s.anti_lag,
+        background: s.alerts || (fps_on && s.fps_detached && s.overlay_temps),
+        alerts: s.alerts.then(|| (f64::from(s.alert_cpu), f64::from(s.alert_gpu))),
+        alert_sound: s.alert_sound,
+        pinned: s.pinned,
+        motherboard: s.motherboard,
+        cooling: s.cooling,
+        memory: s.memory,
+        storage: s.storage,
+        storage_visible: open.iter().any(|g| g.starts_with("STORAGE:")),
+        disabled_storage: s.disabled_storage.iter().map(|n| n.to_lowercase()).collect(),
+    }
+}
+
+fn read_position(path: &std::path::Path) -> Option<egui::Pos2> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let get = |key: &str| text.lines().find_map(|l| l.trim().strip_prefix(key)?.replace(',', ".").parse::<f32>().ok());
+    Some(egui::pos2(get("X=")?, get("Y=")?))
+}
+
+pub fn run(dir: PathBuf, settings: PathBuf, demo: Option<PathBuf>, start_hidden: bool) -> eframe::Result {
+    let text = |name: &str| std::fs::read_to_string(settings.join(name)).unwrap_or_default();
+    let state = UiState::parse(&text("etat_interface.txt"));
+    let open_groups: BTreeSet<String> = text("groupes_repliables_v7_1.txt").trim_start_matches('\u{feff}').lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
+    let pos = read_position(&settings.join("position_fenetre.txt"));
+
+    let icon = image::load_from_memory(include_bytes!("../../assets/Argotherm.ico")).ok().map(|i| {
+        let i = i.into_rgba8();
+        egui::IconData { width: i.width(), height: i.height(), rgba: i.into_raw() }
+    });
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_title(crate::tray::TITLE)
+        .with_decorations(false)
+        .with_resizable(false)
+        .with_transparent(true)
+        .with_inner_size([188.0, 40.0])
+        .with_position(pos.unwrap_or(egui::pos2(40.0, 40.0)));
+    if let Some(icon) = icon {
+        viewport = viewport.with_icon(icon);
+    }
+    let options = eframe::NativeOptions { viewport, ..Default::default() };
+
+    eframe::run_native(
+        crate::tray::TITLE,
+        options,
+        Box::new(move |cc| {
+            let ctx = cc.egui_ctx.clone();
+            crate::widgets::install_fonts(&ctx);
+            let shared: Shared = Arc::new(std::sync::Mutex::new(Snapshot::default()));
+            let repaint = ctx.clone();
+            let plan = sensors::spawn(dir.clone(), demo, plan_of(&state, &open_groups, false), shared.clone(), move || repaint.request_repaint());
+            let quit = Arc::new(AtomicBool::new(false));
+            let _tray = crate::tray::create(quit.clone(), move || ctx.request_repaint());
+            let icons = icons!(cc.egui_ctx, "CPU" => "CPU", "GPU" => "GPU", "CM" => "CM", "REFR" => "REFR", "RAM" => "RAM", "NVME" => "NVMe", "SSD" => "SSD", "HDD" => "HDD");
+            Ok(Box::new(App {
+                icons,
+                state,
+                settings,
+                dir,
+                shared,
+                plan,
+                open_groups,
+                maxima: HashMap::new(),
+                history: HashMap::new(),
+                seq: 0,
+                menu: false,
+                tab: 0,
+                confirm_reset: false,
+                autostart: crate::autostart::enabled(),
+                pos,
+                restored: false,
+                size: egui::Vec2::ZERO,
+                settle: 2,
+                scale: 1.0,
+                fps: None,
+                overlay: None,
+                start_hidden,
+                quit,
+                #[cfg(windows)]
+                _tray,
+            }))
+        }),
+    )
+}
+
+impl App {
+    fn persist(&self) {
+        let _ = std::fs::create_dir_all(&self.settings);
+        let write = |name: &str, text: String| {
+            if let Err(e) = std::fs::write(self.settings.join(name), text) {
+                crate::log::write(&format!("Sauvegarde {name} impossible : {e}"));
+            }
+        };
+        write("etat_interface.txt", self.state.serialize());
+        write("groupes_repliables_v7_1.txt", self.open_groups.iter().map(|g| format!("{g}\r\n")).collect());
+        if let Some(p) = self.pos {
+            write("position_fenetre.txt", format!("X={:.0}\r\nY={:.0}\r\n", p.x, p.y));
+        }
+    }
+
+    pub fn send_plan(&self) {
+        let _ = self.plan.send(plan_of(&self.state, &self.open_groups, self.menu));
+    }
+
+    /// Enregistre et transmet le nouveau plan de lecture.
+    pub fn changed(&self) {
+        self.send_plan();
+        self.persist();
+    }
+
+    pub fn palette(&self) -> &'static Palette {
+        &PALETTES[self.state.skin.min(PALETTES.len() - 1)]
+    }
+
+    pub fn apply_pin(&self, ctx: &egui::Context) {
+        let level = if self.state.pinned { egui::WindowLevel::AlwaysOnTop } else { egui::WindowLevel::Normal };
+        ctx.send_viewport_cmd(Cmd::WindowLevel(level));
+    }
+
+    pub fn set_menu(&mut self, on: bool) {
+        self.menu = on;
+        self.confirm_reset = false;
+        self.send_plan();
+    }
+
+    fn set_expanded(&mut self, on: bool) {
+        self.state.expanded = on;
+        self.changed();
+    }
+
+    fn value_color(&self, r: &Row) -> Color32 {
+        let p = self.palette();
+        match r.value {
+            Value::Temp(t) => rgb(p.temp[temp_level(t, r.cat)]),
+            Value::Rpm(_) => rgb(p.text_fan),
+            _ if r.cat == "RAM" => rgb(p.text_ram),
+            _ => rgb(p.text_secondary),
+        }
+    }
+
+    fn visible<'a>(&self, rows: &'a [Row]) -> Vec<&'a Row> {
+        rows.iter()
+            .filter(|r| r.main || self.open_groups.contains(&r.group))
+            .filter(|r| self.state.show_hidden || r.main || !(r.hidden_by_default || r.unavailable()))
+            .filter(|r| self.state.show_hidden || r.value != Value::Rpm(Some(0.0)) || r.group == "GPU" || r.key.contains("CORSAIR"))
+            .collect()
+    }
+
+    fn fps_style(&self) -> (u32, f32) {
+        let color = FPS_COLORS.iter().find(|c| c.0 == self.state.fps_color).map_or(0xffffff, |c| c.1);
+        // Sur un thème clair, le blanc serait illisible.
+        let color = if color == 0xffffff && self.state.skin == 5 { self.palette().text } else { color };
+        (color, [13.0, 16.0, 20.0][usize::from(self.state.fps_size.min(2))])
+    }
+
+    fn fps_label(&self, ui: &mut egui::Ui, stats: Stats) {
+        let (color, size) = self.fps_style();
+        ui.label(bold(fps::label(self.state.fps_label_mode, stats.fps), size * self.scale).color(rgb(color)));
+    }
+
+    fn temps(&self, ui: &mut egui::Ui, rows: &[Row]) {
+        let p = self.palette();
+        for key in ["CPU", "GPU"] {
+            let value = rows.iter().find(|r| r.key == key).and_then(Row::temperature);
+            let s = self.scale;
+            ui.spacing_mut().item_spacing.x = 4.0 * s;
+            ui.label(RichText::new(key).size(11.0 * s).color(rgb(p.text_tiny)));
+            let text = value.map_or_else(|| "—".into(), |v| format!("{v:.0}°"));
+            ui.label(bold(text, 18.0 * s).color(rgb(p.temp[temp_level(value, key)])));
+            ui.add_space(8.0 * s);
+        }
+    }
+
+    fn icon_button(&self, ui: &mut egui::Ui, text: &str, tip: &str, on: bool) -> bool {
+        let p = self.palette();
+        let color = rgb(if on { p.temp[3] } else { p.text_secondary });
+        let button = egui::Button::new(RichText::new(text).size(13.0 * self.scale).color(color)).min_size(egui::vec2(22.0, 20.0) * self.scale).frame_when_inactive(false);
+        ui.add(button).on_hover_text(tip).clicked()
+    }
+
+    pub fn close_button(&mut self, ui: &mut egui::Ui) {
+        if self.icon_button(ui, "×", "Fermer", false) {
+            if self.state.minimize_to_tray && cfg!(windows) {
+                self.persist();
+                ui.ctx().send_viewport_cmd(Cmd::Visible(false));
+            } else {
+                ui.ctx().send_viewport_cmd(Cmd::Close);
+            }
+        }
+    }
+
+    fn pin_button(&mut self, ui: &mut egui::Ui) {
+        if self.icon_button(ui, "📌", "Toujours devant", self.state.pinned) {
+            self.state.pinned = !self.state.pinned;
+            self.apply_pin(ui.ctx());
+            self.changed();
+        }
+    }
+
+    /// Barre compacte : tout sur une ligne, la fenêtre prend exactement sa largeur.
+    fn compact_bar(&mut self, ui: &mut egui::Ui, rows: &[Row], stats: Stats) -> egui::Vec2 {
+        ui.horizontal(|ui| {
+            self.temps(ui, rows);
+            if self.state.show_fps_compact && !self.state.fps_detached {
+                self.fps_label(ui, stats);
+                ui.add_space(6.0);
+            }
+            ui.spacing_mut().item_spacing.x = 0.0;
+            if self.icon_button(ui, "⏷", "Développer", false) {
+                self.set_expanded(true);
+            }
+            self.pin_button(ui);
+            if self.icon_button(ui, "☰", "Réglages", false) {
+                self.set_menu(true);
+            }
+            self.close_button(ui);
+        })
+        .response
+        .rect
+        .size()
+    }
+
+    fn classic(&mut self, ui: &mut egui::Ui, rows: &[Row], stats: Stats) -> egui::Vec2 {
+        ui.vertical(|ui| {
+            ui.horizontal(|ui| {
+                ui.label(bold("Argotherm", 12.0));
+                ui.add_space(14.0);
+                ui.spacing_mut().item_spacing.x = 0.0;
+                self.pin_button(ui);
+                if self.icon_button(ui, "☰", "Réglages", false) {
+                    self.set_menu(true);
+                }
+                self.close_button(ui);
+            });
+            ui.horizontal(|ui| {
+                self.temps(ui, rows);
+                if self.icon_button(ui, "⏷", "Développer", false) {
+                    self.set_expanded(true);
+                }
+            });
+            if self.state.show_fps_compact && !self.state.fps_detached {
+                self.fps_label(ui, stats);
+            }
+        })
+        .response
+        .rect
+        .size()
+    }
+
+    fn expanded(&mut self, ui: &mut egui::Ui, snapshot: &Snapshot, stats: Stats, max_height: f32) {
+        let p = self.palette();
+        ui.horizontal(|ui| {
+            ui.label(bold("Argotherm", 15.0));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                self.close_button(ui);
+                if self.icon_button(ui, "☰", "Réglages", false) {
+                    self.set_menu(true);
+                }
+                self.pin_button(ui);
+            });
+        });
+        let mut toggled = None;
+        egui::ScrollArea::vertical().max_height(max_height).min_scrolled_height(max_height).auto_shrink([false, true]).show(ui, |ui| {
+            if let Some(status) = &snapshot.status {
+                ui.label(RichText::new(status).color(rgb(p.temp[4])));
+            }
+            if self.state.show_fps && !self.state.fps_detached {
+                crate::widgets::card(ui, rgb(p.card), "", |ui| {
+                    ui.horizontal(|ui| {
+                        self.fps_label(ui, stats);
+                        let n = |v: Option<f64>| v.map_or_else(|| "—".to_string(), |v| format!("{v:.0}"));
+                        if self.state.fps_lows {
+                            ui.label(RichText::new(format!("1% {}   0,1% {}", n(stats.low1), n(stats.low01))).color(rgb(p.text_secondary)));
+                        }
+                    });
+                    if let Some(engine) = &self.fps {
+                        ui.label(RichText::new(engine.status()).size(10.0).color(rgb(p.text_tiny)));
+                    }
+                });
+            }
+            // Un groupe = une carte : la ligne principale puis son détail.
+            let rows = self.visible(&snapshot.rows);
+            for group in rows.chunk_by(|a, b| a.group == b.group) {
+                let children = snapshot.rows.iter().any(|r| !r.main && r.group == group[0].group);
+                let mut header = None;
+                let card = egui::Frame::new()
+                    .fill(rgb(p.card))
+                    .corner_radius(8.0)
+                    .inner_margin(egui::Margin { left: 10, right: 12, top: 6, bottom: 6 })
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        for row in group {
+                            if row.main {
+                                header = Some(self.main_row(ui, row, children));
+                            } else {
+                                self.detail_row(ui, row);
+                            }
+                        }
+                    })
+                    .response;
+                // Repère coloré à gauche : l'état se lit d'un coup d'œil.
+                let strip = egui::Rect::from_min_size(card.rect.left_top() + egui::vec2(0.0, 8.0), egui::vec2(3.0, card.rect.height() - 16.0));
+                let color = group.iter().find(|r| r.main).map_or(rgb(p.bar), |r| self.value_color(r));
+                ui.painter().rect_filled(strip, 1.5, color);
+                if children && header.is_some_and(|h: egui::Response| h.interact(egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).clicked()) {
+                    toggled = Some(group[0].group.clone());
+                }
+            }
+        });
+        if let Some(group) = toggled {
+            if !self.open_groups.remove(&group) {
+                self.open_groups.insert(group);
+            }
+            self.changed();
+        }
+        ui.vertical_centered(|ui| {
+            if ui.add(egui::Button::new(RichText::new("⏶  Réduire").size(11.0)).frame_when_inactive(false)).clicked() {
+                self.set_expanded(false);
+            }
+        });
+    }
+
+    fn font(&self, size: f32, strong: bool) -> FontId {
+        let family = match (self.palette().mono, strong) {
+            (true, _) => FontFamily::Monospace,
+            (false, true) => FontFamily::Name("bold".into()),
+            (false, false) => FontFamily::Proportional,
+        };
+        FontId::new(size, family)
+    }
+
+    /// Écrit un texte calé à droite sur `right` et renvoie le bord gauche obtenu.
+    fn put(&self, ui: &egui::Ui, right: egui::Pos2, text: &str, size: f32, strong: bool, color: Color32) -> f32 {
+        ui.painter().text(right, Align2::RIGHT_BOTTOM, text, self.font(size, strong), color).left()
+    }
+
+    fn max_text(&self, row: &Row) -> Option<String> {
+        let max = self.maxima.get(&row.key).filter(|_| self.state.show_max && row.temperature().is_some())?;
+        Some(format!("max {max:.0}°"))
+    }
+
+    /// En-tête d'une carte : matériel à gauche, grande valeur alignée en colonne à droite.
+    fn main_row(&self, ui: &mut egui::Ui, row: &Row, children: bool) -> egui::Response {
+        let p = self.palette();
+        let response = ui
+            .horizontal(|ui| {
+                ui.set_min_height(36.0);
+                let chevron = match (children, self.open_groups.contains(&row.group)) {
+                    (true, true) => "⏷",
+                    (true, false) => "⏵",
+                    _ => " ",
+                };
+                ui.add_sized([10.0, 14.0], egui::Label::new(RichText::new(chevron).color(rgb(p.text_tiny))).selectable(false));
+                match self.icons.get(row.cat) {
+                    Some(icon) => ui.add(egui::Image::new((icon.id(), egui::vec2(22.0, 22.0)))),
+                    None => ui.allocate_response(egui::vec2(22.0, 14.0), egui::Sense::hover()),
+                };
+                ui.add_sized([40.0, 14.0], egui::Label::new(bold(row.label.as_str(), 12.5).color(rgb(p.text))).selectable(false));
+                let room = (ui.available_width() - 130.0).max(60.0);
+                ui.vertical(|ui| {
+                    ui.set_width(room);
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    let line = |text: RichText| egui::Label::new(text).selectable(false).truncate();
+                    ui.add(line(RichText::new(&row.name).size(13.0).color(rgb(p.text))));
+                    if !row.hardware.is_empty() {
+                        ui.add(line(RichText::new(&row.hardware).size(10.5).color(rgb(p.text_tiny))));
+                    }
+                });
+                let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 36.0), egui::Sense::hover());
+                let value = row.text();
+                let (number, unit, sub) = split_value(&value);
+                let extra = if sub.is_empty() { self.max_text(row) } else { Some(sub.to_string()) };
+                let bottom = if extra.is_some() { rect.top() + 24.0 } else { rect.top() + 29.0 };
+                let mut x = rect.right();
+                if !unit.is_empty() {
+                    x = self.put(ui, egui::pos2(x, bottom - 2.0), unit, 11.5, false, rgb(p.text_secondary)) - 3.0;
+                }
+                self.put(ui, egui::pos2(x, bottom), number, if number.len() > 9 { 14.0 } else { 21.0 }, true, self.value_color(row));
+                if let Some(extra) = extra {
+                    self.put(ui, egui::pos2(rect.right(), rect.bottom() + 1.0), &extra, 10.0, false, rgb(p.text_tiny));
+                }
+            })
+            .response;
+        if let Some(h) = self.history.get(&row.key).filter(|h| self.state.history && h.len() > 1) {
+            sparkline(ui, h.iter().copied(), h.len(), self.value_color(row));
+        }
+        response
+    }
+
+    /// Ligne de détail : libellé discret, valeur alignée avec celle de l'en-tête.
+    fn detail_row(&self, ui: &mut egui::Ui, row: &Row) {
+        let p = self.palette();
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 21.0), egui::Sense::hover());
+        ui.painter().hline(rect.left() + 46.0..=rect.right(), rect.top(), (1.0_f32, rgb(p.border).gamma_multiply(0.6)));
+        let value = row.text();
+        let (number, unit, sub) = split_value(&value);
+        let color = if row.temperature().is_some() { self.value_color(row) } else { rgb(p.text) };
+        let bottom = rect.bottom() - 2.0;
+        // Colonne des unités de largeur fixe : les chiffres s'alignent entre eux.
+        let mut x = rect.right();
+        if !unit.is_empty() {
+            self.put(ui, egui::pos2(x, bottom - 0.5), unit, 11.0, false, rgb(p.text_tiny));
+            x -= 38.0;
+        }
+        let number = if sub.is_empty() { number.to_string() } else { format!("{number} ({sub})") };
+        let left = self.put(ui, egui::pos2(x, bottom), &number, 13.0, true, color);
+        if let Some(max) = self.max_text(row) {
+            self.put(ui, egui::pos2(left - 10.0, bottom - 0.5), &max, 10.0, false, rgb(p.text_tiny));
+        }
+        ui.painter().text(egui::pos2(rect.left() + 46.0, bottom), Align2::LEFT_BOTTOM, row.name.replace('\n', " "), self.font(12.5, false), rgb(p.text_secondary));
+    }
+
+    fn record(&mut self, snapshot: &Snapshot) {
+        if snapshot.seq == self.seq {
+            return;
+        }
+        self.seq = snapshot.seq;
+        for r in &snapshot.rows {
+            let Some(t) = r.temperature() else { continue };
+            let max = self.maxima.entry(r.key.clone()).or_insert(t);
+            *max = max.max(t);
+            if r.key == "CPU" || r.key == "GPU" {
+                let h = self.history.entry(r.key.clone()).or_default();
+                h.push_back(t);
+                while h.len() > 120 {
+                    h.pop_front();
+                }
+            }
+        }
+    }
+
+    fn overlay_config(&self) -> Config {
+        let p = self.palette();
+        let (color, size) = self.fps_style();
+        Config {
+            color,
+            font: size * 1.25,
+            label_mode: self.state.fps_label_mode,
+            temps: self.state.overlay_temps,
+            background: p.background,
+            border: p.border,
+            text: p.text,
+            transparency: self.state.fps_transparency,
+            locked: self.state.overlay_locked,
+            hotkey: self.state.hotkey,
+            position: self.state.fps_pos.unwrap_or((40.0, 120.0)),
+        }
+    }
+
+    /// Crée, met à jour ou détruit le moteur FPS et l'overlay selon les réglages.
+    fn sync_fps(&mut self) {
+        let wanted = self.state.show_fps || self.state.show_fps_compact;
+        if wanted && self.fps.is_none() {
+            self.fps = Some(Engine::start(self.dir.clone()));
+        } else if !wanted {
+            self.overlay = None;
+            self.fps = None;
+        }
+        self.save_overlay_position();
+        match (&self.fps, self.state.fps_detached) {
+            (Some(engine), true) => {
+                let config = self.overlay_config();
+                match &self.overlay {
+                    Some(o) => {
+                        if let Ok(mut c) = o.config.lock() {
+                            *c = config;
+                        }
+                    }
+                    None => self.overlay = Some(Overlay::start(config, engine.tracker.clone(), self.shared.clone())),
+                }
+            }
+            _ => self.overlay = None,
+        }
+    }
+
+    fn save_overlay_position(&mut self) {
+        let moved = self.overlay.as_ref().and_then(|o| o.moved.lock().ok()?.take());
+        if moved.is_some() {
+            self.state.fps_pos = moved;
+            self.persist();
+        }
+    }
+}
+
+impl eframe::App for App {
+    fn clear_color(&self, _: &egui::Visuals) -> [f32; 4] {
+        [0.0; 4]
+    }
+
+    fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
+        self.save_overlay_position();
+        self.overlay = None;
+        self.fps = None;
+        self.persist();
+    }
+
+    fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        if !self.restored {
+            self.restored = true;
+            if self.state.pinned {
+                self.apply_pin(ctx);
+            }
+            if self.start_hidden && cfg!(windows) {
+                ctx.send_viewport_cmd(Cmd::Visible(false));
+            }
+        }
+        if self.quit.load(Ordering::SeqCst) {
+            ctx.send_viewport_cmd(Cmd::Close);
+        }
+        if let Some(r) = ctx.input(|i| i.viewport().outer_rect) {
+            self.pos = Some(r.min);
+        }
+        if self.menu && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.set_menu(false);
+        }
+
+        self.sync_fps();
+        let stats = self.fps.as_ref().map(Engine::stats).unwrap_or_default();
+        let fps_in_window = self.fps.is_some() && !self.state.fps_detached;
+        if fps_in_window || (self.menu && self.fps.is_some()) {
+            ctx.request_repaint_after(Duration::from_millis(500));
+        }
+
+        let shared = self.shared.clone();
+        // Copie courte : le verrou n'est pas gardé pendant le dessin.
+        let snapshot = match shared.lock() {
+            Ok(s) => Snapshot { rows: s.rows.clone(), drives: s.drives.clone(), status: s.status.clone(), seq: s.seq, alert: s.alert },
+            Err(_) => return,
+        };
+        self.record(&snapshot);
+
+        let p = self.palette();
+        let mut visuals = if self.state.skin == 5 { egui::Visuals::light() } else { egui::Visuals::dark() };
+        visuals.override_text_color = Some(rgb(p.text));
+        visuals.selection.bg_fill = rgb(p.text_ram).gamma_multiply(0.45);
+        visuals.selection.stroke.color = rgb(p.text);
+        visuals.widgets.inactive.bg_fill = rgb(p.bar);
+        visuals.widgets.inactive.weak_bg_fill = rgb(p.bar);
+        visuals.widgets.hovered.weak_bg_fill = rgb(p.hover);
+        for w in [&mut visuals.widgets.inactive, &mut visuals.widgets.hovered, &mut visuals.widgets.active] {
+            w.corner_radius = egui::CornerRadius::same(6);
+        }
+        ctx.set_visuals(visuals);
+
+        let reduced = !self.menu && !self.state.expanded;
+        self.scale = if reduced { f32::from(self.state.bar_scale) / 100.0 } else { 1.0 };
+        let margin = if reduced { egui::Margin::symmetric((8.0 * self.scale) as i8, (3.0 * self.scale) as i8) } else { egui::Margin::same(8) };
+        let border = if snapshot.alert { rgb(p.temp[5]) } else { rgb(p.border) };
+        let frame = egui::Frame::new()
+            .fill(rgb(p.background))
+            .stroke((if snapshot.alert { 2.0 } else { 1.0 }, border))
+            .corner_radius(8.0)
+            .inner_margin(margin);
+        let tall = 260.0 + 55.0 * f32::from(self.state.size_level - 1);
+        let mut size = self.size;
+        egui::CentralPanel::default().frame(frame).show(ctx, |ui| {
+            if p.mono {
+                ui.style_mut().override_font_id = Some(egui::FontId::monospace(12.0));
+            }
+            // Le fond sert à déplacer la fenêtre ; double-clic pour réduire ou développer.
+            let background = ui.interact(ui.max_rect(), ui.id().with("move"), egui::Sense::click_and_drag());
+            if background.drag_started() {
+                ctx.send_viewport_cmd(Cmd::StartDrag);
+            }
+            if background.double_clicked() && !self.menu {
+                self.set_expanded(!self.state.expanded);
+            }
+            if self.menu {
+                size = egui::vec2(430.0, 560.0);
+                self.menu_page(ui);
+            } else if self.state.expanded {
+                // La fenêtre suit son contenu ; le réglage « Hauteur » n'est qu'un maximum.
+                let room = egui::vec2(412.0, tall);
+                let content = ui
+                    .allocate_ui(room, |ui| ui.vertical(|ui| self.expanded(ui, &snapshot, stats, tall - 70.0)).response.rect.height())
+                    .inner;
+                size = egui::vec2(430.0, (content + 20.0).ceil());
+            } else {
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                let spacing = ui.spacing_mut();
+                spacing.interact_size.y = 16.0 * self.scale;
+                spacing.button_padding = egui::vec2(3.0, 0.0);
+                spacing.item_spacing = egui::vec2(8.0, 2.0) * self.scale;
+                let content = if self.state.compact_bar {
+                    self.compact_bar(ui, &snapshot.rows, stats)
+                } else {
+                    self.classic(ui, &snapshot.rows, stats)
+                };
+                size = (content + margin.sum() + egui::Vec2::splat(4.0)).ceil();
+            }
+        });
+        if (size - self.size).abs().max_elem() > 0.5 {
+            self.size = size;
+            ctx.send_viewport_cmd(Cmd::InnerSize(size));
+            self.settle = 3;
+        }
+        // Hors Windows, pas d'opacité globale : seul l'essai de l'interface est concerné.
+        crate::win::style_window(crate::tray::TITLE, opacity(self.state.transparency));
+        if self.settle > 0 {
+            self.settle -= 1;
+            if self.settle == 0 {
+                crate::win::keep_on_screen(crate::tray::TITLE);
+            } else {
+                ctx.request_repaint();
+            }
+        }
+    }
+}

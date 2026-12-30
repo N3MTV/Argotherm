@@ -1,0 +1,93 @@
+//! Petits composants visuels communs : interrupteur, carte, choix segmenté, courbe.
+use eframe::egui::{self, Color32, CornerRadius, FontFamily, FontId, RichText, Sense};
+
+pub fn rgb(c: u32) -> Color32 {
+    Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8)
+}
+
+/// Segoe UI (la police de la version d'origine) quand Windows la fournit.
+pub fn install_fonts(ctx: &egui::Context) {
+    let mut fonts = egui::FontDefinitions::default();
+    let windows = std::env::var_os("WINDIR").map(std::path::PathBuf::from).unwrap_or_default().join("Fonts");
+    let load = |file: &str, fonts: &mut egui::FontDefinitions| {
+        std::fs::read(windows.join(file)).ok().map(|bytes| {
+            fonts.font_data.insert(file.into(), std::sync::Arc::new(egui::FontData::from_owned(bytes)));
+            file.to_string()
+        })
+    };
+    let regular = load("segoeui.ttf", &mut fonts);
+    let bold = load("segoeuib.ttf", &mut fonts);
+    let proportional = fonts.families.entry(FontFamily::Proportional).or_default();
+    if let Some(r) = regular {
+        proportional.insert(0, r);
+    }
+    let mut strong = proportional.clone();
+    if let Some(b) = bold {
+        strong.insert(0, b);
+    }
+    fonts.families.insert(FontFamily::Name("bold".into()), strong);
+    ctx.set_fonts(fonts);
+}
+
+pub fn bold(text: impl Into<String>, size: f32) -> RichText {
+    RichText::new(text).font(FontId::new(size, FontFamily::Name("bold".into())))
+}
+
+/// Ligne « libellé … interrupteur ». Renvoie vrai si la valeur a changé.
+pub fn switch(ui: &mut egui::Ui, on: &mut bool, label: &str, accent: Color32) -> bool {
+    let enabled = ui.is_enabled();
+    let width = ui.available_width();
+    let (rect, mut response) = ui.allocate_exact_size(egui::vec2(width, 26.0), Sense::click());
+    if response.clicked() {
+        *on = !*on;
+        response.mark_changed();
+    }
+    let visuals = ui.visuals();
+    let text = visuals.text_color().gamma_multiply(if enabled { 1.0 } else { 0.4 });
+    ui.painter().text(rect.left_center(), egui::Align2::LEFT_CENTER, label, FontId::proportional(13.0), text);
+    let track = egui::Rect::from_min_size(egui::pos2(rect.right() - 36.0, rect.center().y - 10.0), egui::vec2(36.0, 20.0));
+    let t = ui.ctx().animate_bool(response.id, *on);
+    let off = visuals.widgets.inactive.bg_fill;
+    let fill = if *on { accent } else { off };
+    ui.painter().rect_filled(track, CornerRadius::same(10), fill.gamma_multiply(if enabled { 1.0 } else { 0.4 }));
+    let knob = egui::pos2(track.left() + 10.0 + 16.0 * t, track.center().y);
+    ui.painter().circle_filled(knob, 7.0, Color32::WHITE.gamma_multiply(if enabled { 1.0 } else { 0.5 }));
+    response.changed()
+}
+
+/// Boutons côte à côte, un seul actif.
+pub fn choice<T: PartialEq + Copy>(ui: &mut egui::Ui, value: &mut T, options: &[(T, &str)]) {
+    ui.horizontal_wrapped(|ui| {
+        for (v, name) in options {
+            if ui.add(egui::Button::selectable(*value == *v, *name).min_size(egui::vec2(44.0, 24.0))).clicked() {
+                *value = *v;
+            }
+        }
+    });
+}
+
+pub fn card(ui: &mut egui::Ui, fill: Color32, title: &str, add: impl FnOnce(&mut egui::Ui)) {
+    egui::Frame::new().fill(fill).corner_radius(8.0).inner_margin(10.0).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        if !title.is_empty() {
+            ui.label(bold(title, 11.0).weak());
+        }
+        add(ui);
+    });
+    ui.add_space(4.0);
+}
+
+/// Courbe des dernières températures, échelle 30–100 °C.
+pub fn sparkline(ui: &mut egui::Ui, values: impl Iterator<Item = f64>, len: usize, color: Color32) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 28.0), Sense::hover());
+    let step = rect.width() / 119.0;
+    let points: Vec<egui::Pos2> = values
+        .enumerate()
+        .map(|(i, v)| {
+            let x = rect.right() - step * (len - 1 - i) as f32;
+            let y = rect.bottom() - rect.height() * ((v - 30.0) / 70.0).clamp(0.0, 1.0) as f32;
+            egui::pos2(x, y)
+        })
+        .collect();
+    ui.painter().add(egui::Shape::line(points, egui::Stroke::new(1.5_f32, color)));
+}

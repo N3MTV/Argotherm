@@ -1,0 +1,1042 @@
+{
+  "RulesVersion": "3.0",
+  "SchemaVersion": "3.0",
+  "Description": "Argotherm 1.5.3 — règles de compatibilité et priorités de sélection externalisées.",
+  "BackendPriorityOrder": {
+    "CPU": [
+      "LibreHardwareMonitor",
+      "Windows"
+    ],
+    "GPU": [
+      "LibreHardwareMonitor",
+      "Windows"
+    ],
+    "Cooling": [
+      "CorsairDirect",
+      "LibreHardwareMonitor",
+      "Windows"
+    ],
+    "Storage": [
+      "SMART",
+      "LibreHardwareMonitor",
+      "Windows"
+    ],
+    "Memory": [
+      "Windows",
+      "LibreHardwareMonitor"
+    ],
+    "Motherboard": [
+      "LibreHardwareMonitor",
+      "Windows"
+    ]
+  },
+  "CpuKeywords": [
+    "cpu",
+    "processor",
+    "processeur",
+    "ryzen",
+    "ryzen 3",
+    "ryzen 5",
+    "ryzen 7",
+    "ryzen 9",
+    "threadripper",
+    "x3d",
+    "intel core",
+    "core i3",
+    "core i5",
+    "core i7",
+    "core i9",
+    "xeon",
+    "athlon",
+    "pentium",
+    "celeron",
+    "intel ultra",
+    "core ultra",
+    "ryzen ai",
+    "epyc",
+    "apple silicon"
+  ],
+  "AioKeywords": [
+    "aio",
+    "liquid cooler",
+    "water cooler",
+    "liquid cooling",
+    "coolant",
+    "liquid",
+    "hydro",
+    "icue h",
+    "h100",
+    "h115",
+    "h150",
+    "h170",
+    "kraken",
+    "coreliquid",
+    "liquid freezer",
+    "ryujin",
+    "ryuo",
+    "galahad",
+    "castle",
+    "captain",
+    "lt720",
+    "ls720",
+    "corsair link",
+    "commander core",
+    "commander pro",
+    "nzxt",
+    "arctic",
+    "freezer",
+    "liquid freezer ii",
+    "liquid freezer iii",
+    "msi coreliquid",
+    "mag coreliquid",
+    "mpg coreliquid",
+    "meg coreliquid",
+    "asus ryujin",
+    "asus ryuo",
+    "rog ryujin",
+    "rog ryuo",
+    "lian li galahad",
+    "deepcool castle",
+    "deepcool captain",
+    "deepcool lt",
+    "deepcool ls",
+    "thermaltake th",
+    "floe"
+  ],
+  "StorageNvmeKeywords": [
+    "nvme",
+    "nvm express",
+    "m.2",
+    "m2",
+    "pcie ssd",
+    "mp600",
+    "mp700",
+    "predator gm",
+    "samsung 970",
+    "samsung 980",
+    "samsung 990",
+    "wd black",
+    "sn770",
+    "sn850",
+    "firecuda",
+    "p41",
+    "kc3000",
+    "980 pro",
+    "990 pro",
+    "sn850x",
+    "sn750",
+    "p3 plus",
+    "p5 plus",
+    "p44 pro",
+    "legend 960",
+    "rocket 4",
+    "rocket 5",
+    "t700",
+    "t705",
+    "aorus gen4",
+    "aorus gen5"
+  ],
+  "StorageSataKeywords": [
+    "sata",
+    "ssd sata",
+    "hdd",
+    "hard drive",
+    "disque dur",
+    "bx500",
+    "mx500",
+    "870 evo",
+    "860 evo",
+    "barracuda",
+    "ironwolf",
+    "wd blue",
+    "wd black",
+    "wd red",
+    "wd green",
+    "wd purple",
+    "seagate",
+    "toshiba",
+    "hitachi",
+    "deskstar",
+    "ultrastar",
+    "pny",
+    "sandisk",
+    "adata su",
+    "kingston a400"
+  ],
+  "MotherboardChipsetAliases": [
+    "amd promontory",
+    "b650",
+    "b850",
+    "chipset",
+    "pch",
+    "platform controller hub",
+    "promontory",
+    "sb",
+    "south bridge",
+    "southbridge",
+    "x670",
+    "x870",
+    "z690",
+    "z790",
+    "z890",
+    "x670e",
+    "x870e",
+    "b550",
+    "x570",
+    "b760",
+    "h770",
+    "a620",
+    "promontory 21",
+    "promontory 19",
+    "system agent",
+    "pch diode",
+    "chipset temperature",
+    "pch temperature",
+    "pch temp",
+    "promontory temp",
+    "sb temperature"
+  ],
+  "MotherboardSystemAliases": [
+    "board",
+    "board temp",
+    "main board",
+    "mainboard",
+    "mainboard temp",
+    "mb",
+    "mb temp",
+    "mother board",
+    "motherboard",
+    "motherboard temp",
+    "system",
+    "system temp",
+    "system 1",
+    "system 2",
+    "mainboard 1",
+    "mainboard 2",
+    "motherboard 1",
+    "motherboard 2",
+    "board sensor",
+    "system temperature",
+    "mb temperature",
+    "motherboard temperature",
+    "mainboard temperature",
+    "board temperature",
+    "temperature motherboard"
+  ],
+  "MotherboardVrmAliases": [
+    "cpu vr",
+    "cpu vrm",
+    "mos",
+    "mosfet",
+    "soc vrm",
+    "vcore",
+    "vcore vrm",
+    "vr loop",
+    "vr vcc",
+    "vrm",
+    "vrm mos",
+    "vrm1",
+    "vrm2",
+    "vrm temperature",
+    "vrm temp",
+    "mos temp",
+    "mos temperature",
+    "cpu mos",
+    "soc mos",
+    "vddcr vrm",
+    "vcore mos",
+    "power stage",
+    "power stage temp",
+    "cpu vrm temperature",
+    "vrm t"
+  ],
+  "MotherboardExclusions": [
+    "ccd",
+    "composite",
+    "coolant",
+    "core tctl",
+    "cpu core",
+    "cpu package",
+    "dimm",
+    "dram",
+    "drive",
+    "gpu",
+    "hdd",
+    "liquid",
+    "m.2 #",
+    "m.2#",
+    "m2 #",
+    "m2#",
+    "memory junction",
+    "nvme",
+    "ssd",
+    "tctl",
+    "tdie",
+    "vram",
+    "water",
+    "gpu hotspot",
+    "hot spot",
+    "junction",
+    "gpu memory",
+    "mem junction",
+    "controller",
+    "fan controller",
+    "cooler liquid",
+    "liquid temp"
+  ],
+  "MotherboardAmbiguousExclusions": [
+    "aux",
+    "ec_temp",
+    "pci express",
+    "pci-e",
+    "pcie",
+    "remote",
+    "temp #",
+    "temperature #",
+    "tmpin",
+    "sensor #",
+    "temperature 1",
+    "temperature 2",
+    "temperature 3",
+    "t sensor",
+    "external"
+  ],
+  "StorageHealthRemainingAliases": [
+    "Available Spare",
+    "Drive Remaining Life",
+    "Health",
+    "Life",
+    "Media Wearout Indicator",
+    "Percent Lifetime Remaining",
+    "Remaining Life",
+    "SSD Life Left",
+    "Wear Leveling Count"
+  ],
+  "StoragePercentageUsedAliases": [
+    "Lifetime Used",
+    "Percent Used",
+    "Percentage Used",
+    "Used",
+    "Wear Used"
+  ],
+  "StorageSolidStateKeywords": [
+    "Corsair",
+    "Crucial",
+    "FireCuda",
+    "KC3000",
+    "Kingston",
+    "M.2",
+    "MP600",
+    "MP700",
+    "NVM Express",
+    "NVMe",
+    "P41",
+    "Predator",
+    "SN",
+    "SSD",
+    "Samsung SSD",
+    "Solid State",
+    "WD Black",
+    "WD Blue"
+  ],
+  "GpuNvidiaDedicatedKeywords": [
+    "geforce",
+    "gtx",
+    "nvidia",
+    "quadro",
+    "rtx",
+    "rtx 20",
+    "rtx 30",
+    "rtx 40",
+    "rtx 50",
+    "tesla"
+  ],
+  "GpuRadeonDedicatedKeywords": [
+    "7600",
+    "7700",
+    "7800",
+    "7900",
+    "radeon pro",
+    "radeon rx",
+    "rx ",
+    "rx 5",
+    "rx 6",
+    "rx 7",
+    "rx 9",
+    "xtx",
+    "radeon rx 5",
+    "radeon rx 6",
+    "radeon rx 7",
+    "radeon rx 8",
+    "rx 7600",
+    "rx 7700",
+    "rx 7800",
+    "rx 7900",
+    "rx 9070",
+    "xt",
+    "gre"
+  ],
+  "GpuIntelDedicatedKeywords": [
+    "alchemist",
+    "arc ",
+    "arc a",
+    "arc b",
+    "battlemage",
+    "intel arc",
+    "intel arc graphics",
+    "arc pro",
+    "arc a380",
+    "arc a580",
+    "arc a750",
+    "arc a770",
+    "arc b570",
+    "arc b580"
+  ],
+  "GpuIntegratedKeywords": [
+    "amd radeon graphics",
+    "apu",
+    "graphics family",
+    "igpu",
+    "integrated",
+    "intel hd",
+    "iris xe",
+    "mobile graphics",
+    "radeon(tm) graphics",
+    "uhd graphics",
+    "vega graphics",
+    "intel graphics",
+    "amd graphics",
+    "radeon graphics",
+    "vega",
+    "rdna integrated"
+  ],
+  "CoolingSourceHardwareKeywords": [
+    "AIO",
+    "Commander",
+    "Commander Core",
+    "Commander Pro",
+    "Cooler",
+    "CoreLiquid",
+    "Corsair",
+    "H100",
+    "H115",
+    "H150",
+    "H170",
+    "Hydro",
+    "Kraken",
+    "Liquid Cooler",
+    "Liquid Freezer",
+    "NZXT",
+    "Ryujin",
+    "Ryuo",
+    "Smart Device",
+    "iCUE Link",
+    "Arctic",
+    "Freezer",
+    "MSI CoreLiquid",
+    "MAG CoreLiquid",
+    "MPG CoreLiquid",
+    "MEG CoreLiquid",
+    "ASUS Ryujin",
+    "ASUS Ryuo",
+    "ROG Ryujin",
+    "ROG Ryuo",
+    "Lian Li Galahad",
+    "DeepCool",
+    "Thermaltake"
+  ],
+  "CoolingIgnoreAliases": [
+    "GPU",
+    "GPU Fan",
+    "Graphics",
+    "Memory Fan",
+    "VGA",
+    "VRAM"
+  ],
+  "CoolingPumpAliases": [
+    "AIO Pump",
+    "AIO-PUMP",
+    "AIO_PUMP",
+    "Cooler Pump",
+    "CoreLiquid Pump",
+    "H150i PRO Pump",
+    "H150i Pro Pump",
+    "Hydro Pump",
+    "Kraken Pump",
+    "Liquid Freezer Pump",
+    "Liquid Pump",
+    "PUMP FAN",
+    "PUMP_FAN",
+    "Pompe",
+    "Pump",
+    "W_PUMP",
+    "Water Pump",
+    "NZXT Pump",
+    "Arctic Pump",
+    "Freezer Pump",
+    "MAG CoreLiquid Pump",
+    "MPG CoreLiquid Pump",
+    "MEG CoreLiquid Pump",
+    "Ryujin Pump",
+    "Ryuo Pump",
+    "ROG Pump",
+    "Galahad Pump",
+    "LT720 Pump",
+    "LS720 Pump"
+  ],
+  "CoolingCpuFanAliases": [
+    "AIO Fan",
+    "CPU Fan",
+    "CPU OPT",
+    "CPU Optional",
+    "CPU-FAN",
+    "CPU_FAN",
+    "CPU_OPT",
+    "H150i PRO Fan",
+    "H150i Pro Fan",
+    "Liquid Fan",
+    "Processor Fan",
+    "RAD Fan",
+    "Radiator",
+    "Radiator Fan",
+    "Radiator Fan #1",
+    "Radiator Fan #2",
+    "Radiator Fan #3",
+    "AIO Fan #1",
+    "AIO Fan #2",
+    "AIO Fan #3",
+    "Kraken Fan",
+    "Liquid Freezer Fan",
+    "CoreLiquid Fan",
+    "Ryujin Fan",
+    "Ryuo Fan",
+    "Galahad Fan"
+  ],
+  "CoolingCaseFanAliases": [
+    "Bottom Fan",
+    "CHA Fan",
+    "CHA-FAN",
+    "CHA_FAN",
+    "Case Fan",
+    "Chassis Fan",
+    "Exhaust Fan",
+    "Front Fan",
+    "Intake Fan",
+    "Rear Fan",
+    "SYS Fan",
+    "SYS-FAN",
+    "SYS_FAN",
+    "System Fan",
+    "Top Fan"
+  ],
+  "CoolingHubAliases": [
+    "Commander",
+    "Commander Core",
+    "Commander Pro",
+    "Controller",
+    "Corsair",
+    "Fan",
+    "Fan ",
+    "Fan #",
+    "Hub",
+    "Kraken",
+    "NZXT",
+    "Smart Device",
+    "iCUE Link",
+    "NZXT Controller",
+    "NZXT Smart Device",
+    "Commander Core XT",
+    "iCUE Commander",
+    "AIO Controller",
+    "ARGB Controller",
+    "Fan Controller"
+  ],
+  "rulesVersion": "3.0",
+  "rules_version": "3.0",
+  "SensorSelectionPriority": {
+    "CpuGlobalTemperature": [
+      "Core (Tctl/Tdie)",
+      "Tctl/Tdie",
+      "CPU Package",
+      "Package",
+      "Core Max",
+      "Core Average",
+      "CPU"
+    ],
+    "CpuDetailTemperatureAmd": [
+      "CCD1 (Tdie)",
+      "CCD1",
+      "CCD",
+      "Tdie"
+    ],
+    "CpuDetailTemperatureIntel": [
+      "Core Average",
+      "Core Max",
+      "CPU Package",
+      "Package"
+    ],
+    "GpuCoreTemperature": [
+      "GPU Core",
+      "GPU Temperature",
+      "Core Temperature"
+    ],
+    "GpuHotspotTemperature": [
+      "GPU Hot Spot",
+      "GPU Hotspot",
+      "Hot Spot",
+      "Hotspot",
+      "Junction"
+    ],
+    "GpuMemoryTemperature": [
+      "GPU Memory Junction",
+      "Memory Junction",
+      "GPU Memory",
+      "Memory Temperature",
+      "VRAM"
+    ],
+    "StorageMainTemperature": [
+      "Composite Temperature",
+      "Temperature",
+      "Drive Temperature"
+    ],
+    "MotherboardDeduplicate": true,
+    "CPU": {
+      "Global": [
+        "Tctl/Tdie",
+        "CPU Package",
+        "Package",
+        "Core Max",
+        "Core Average",
+        "CPU"
+      ],
+      "Detail": [
+        "CCD",
+        "Tdie",
+        "Core Average",
+        "Core Max"
+      ],
+      "Package": [
+        "CPU Package",
+        "Package",
+        "Tctl/Tdie"
+      ]
+    },
+    "GPU": {
+      "Core": [
+        "GPU Core",
+        "GPU Temperature",
+        "Core Temperature",
+        "Edge Temperature",
+        "Core"
+      ],
+      "Hotspot": [
+        "GPU Hot Spot",
+        "GPU Hotspot",
+        "Hot Spot",
+        "Hotspot",
+        "Junction Temperature"
+      ],
+      "Memory": [
+        "GPU Memory Junction",
+        "Memory Junction",
+        "Memory Temperature",
+        "GPU Memory",
+        "VRAM"
+      ]
+    },
+    "Storage": {
+      "MainTemperature": [
+        "Composite Temperature",
+        "Temperature",
+        "Drive Temperature"
+      ],
+      "SecondaryTemperature": [
+        "Controller Temperature",
+        "Sensor 2",
+        "Sensor 3",
+        "Maximum Temperature"
+      ]
+    },
+    "Cooling": {
+      "Primary": [
+        "CorsairDirect liquid/pump/fans"
+      ],
+      "Fallback": [
+        "LibreHardwareMonitor pump",
+        "LibreHardwareMonitor CPU fan",
+        "LibreHardwareMonitor case fans"
+      ]
+    }
+  },
+  "MotherboardBrandKeywords": {
+    "ASUS": [
+      "asus",
+      "asustek",
+      "rog",
+      "tuf",
+      "prime",
+      "proart",
+      "strix",
+      "crosshair",
+      "maximus"
+    ],
+    "Gigabyte": [
+      "gigabyte",
+      "aorus",
+      "aero",
+      "gaming x",
+      "ud ac",
+      "ds3h"
+    ],
+    "ASRock": [
+      "asrock",
+      "taichi",
+      "steel legend",
+      "phantom gaming",
+      "pro rs",
+      "livemixer"
+    ],
+    "Biostar": [
+      "biostar",
+      "racing",
+      "valkyrie",
+      "silver"
+    ],
+    "MSI": [
+      "msi",
+      "micro-star",
+      "mag",
+      "mpg",
+      "meg",
+      "pro series",
+      "tomahawk",
+      "mort ar",
+      "carbon"
+    ]
+  },
+  "GpuBrandKeywords": {
+    "NVIDIA": [
+      "nvidia",
+      "geforce",
+      "rtx",
+      "gtx",
+      "quadro"
+    ],
+    "AMD Radeon": [
+      "amd radeon",
+      "radeon rx",
+      "radeon pro",
+      "rx 5",
+      "rx 6",
+      "rx 7",
+      "rx 8",
+      "rx 9"
+    ],
+    "Intel Arc": [
+      "intel arc",
+      "arc a",
+      "arc b",
+      "alchemist",
+      "battlemage"
+    ]
+  },
+  "AioBrandKeywords": {
+    "Corsair": [
+      "corsair",
+      "hydro",
+      "icue",
+      "h80",
+      "h100",
+      "h115",
+      "h150",
+      "h170",
+      "commander core"
+    ],
+    "NZXT": [
+      "nzxt",
+      "kraken",
+      "smart device"
+    ],
+    "Arctic": [
+      "arctic",
+      "liquid freezer"
+    ],
+    "MSI": [
+      "msi",
+      "coreliquid",
+      "mag coreliquid",
+      "mpg coreliquid",
+      "meg coreliquid"
+    ],
+    "ASUS": [
+      "asus",
+      "ryujin",
+      "ryuo",
+      "rog cooler"
+    ],
+    "Lian Li": [
+      "lian li",
+      "galahad"
+    ],
+    "DeepCool": [
+      "deepcool",
+      "castle",
+      "captain",
+      "lt720",
+      "ls720"
+    ],
+    "Thermaltake": [
+      "thermaltake",
+      "th240",
+      "th360",
+      "floe"
+    ]
+  },
+  "CorsairDirectModels": [
+    {
+      "ProductId": "0x0C12",
+      "DisplayName": "Hydro H150i PRO",
+      "Protocol": "Hydro Asetek PRO",
+      "FanCount": 3,
+      "CanReadHydroAsetekPro": true
+    },
+    {
+      "ProductId": "0x0C13",
+      "DisplayName": "Hydro H115i PRO",
+      "Protocol": "Hydro Asetek PRO",
+      "FanCount": 2,
+      "CanReadHydroAsetekPro": true
+    },
+    {
+      "ProductId": "0x0C15",
+      "DisplayName": "Hydro H100i PRO",
+      "Protocol": "Hydro Asetek PRO",
+      "FanCount": 2,
+      "CanReadHydroAsetekPro": true
+    },
+    {
+      "ProductId": "0x0C16",
+      "DisplayName": "Hydro H80i PRO",
+      "Protocol": "Hydro Asetek PRO",
+      "FanCount": 2,
+      "CanReadHydroAsetekPro": true
+    },
+    {
+      "ProductId": "0x0C02",
+      "DisplayName": "H80i GT",
+      "Protocol": "Hydro Asetek ancien",
+      "FanCount": 2,
+      "CanReadHydroAsetekPro": false
+    },
+    {
+      "ProductId": "0x0C03",
+      "DisplayName": "H100i GTX",
+      "Protocol": "Hydro Asetek ancien",
+      "FanCount": 2,
+      "CanReadHydroAsetekPro": false
+    },
+    {
+      "ProductId": "0x0C04",
+      "DisplayName": "CoolIT Family",
+      "Protocol": "CoolIT",
+      "FanCount": 0,
+      "CanReadHydroAsetekPro": false
+    },
+    {
+      "ProductId": "0x0C07",
+      "DisplayName": "H110i GTX",
+      "Protocol": "Hydro Asetek ancien",
+      "FanCount": 2,
+      "CanReadHydroAsetekPro": false
+    },
+    {
+      "ProductId": "0x0C08",
+      "DisplayName": "H80i GT v2",
+      "Protocol": "Hydro Asetek ancien",
+      "FanCount": 2,
+      "CanReadHydroAsetekPro": false
+    },
+    {
+      "ProductId": "0x0C09",
+      "DisplayName": "H100i GT v2",
+      "Protocol": "Hydro Asetek ancien",
+      "FanCount": 2,
+      "CanReadHydroAsetekPro": false
+    },
+    {
+      "ProductId": "0x0C0A",
+      "DisplayName": "H110i GT v2",
+      "Protocol": "Hydro Asetek ancien",
+      "FanCount": 2,
+      "CanReadHydroAsetekPro": false
+    },
+    {
+      "ProductId": "0x0C10",
+      "DisplayName": "Commander PRO",
+      "Protocol": "Commander",
+      "FanCount": 0,
+      "CanReadHydroAsetekPro": false
+    },
+    {
+      "ProductId": "0x0C17",
+      "DisplayName": "Hydro H115i Platinum",
+      "Protocol": "Hydro Platinum",
+      "FanCount": 2,
+      "CanReadHydroAsetekPro": false
+    },
+    {
+      "ProductId": "0x0C18",
+      "DisplayName": "Hydro H100i Platinum",
+      "Protocol": "Hydro Platinum",
+      "FanCount": 2,
+      "CanReadHydroAsetekPro": false
+    },
+    {
+      "ProductId": "0x0C19",
+      "DisplayName": "Hydro H100i Platinum SE",
+      "Protocol": "Hydro Platinum",
+      "FanCount": 2,
+      "CanReadHydroAsetekPro": false
+    },
+    {
+      "ProductId": "0x0C1C",
+      "DisplayName": "Commander CORE",
+      "Protocol": "Commander Core",
+      "FanCount": 0,
+      "CanReadHydroAsetekPro": false
+    },
+    {
+      "ProductId": "0x0C20",
+      "DisplayName": "Hydro H100i PRO XT",
+      "Protocol": "Hydro Platinum/XT",
+      "FanCount": 2,
+      "CanReadHydroAsetekPro": false
+    },
+    {
+      "ProductId": "0x0C21",
+      "DisplayName": "Hydro H115i PRO XT",
+      "Protocol": "Hydro Platinum/XT",
+      "FanCount": 2,
+      "CanReadHydroAsetekPro": false
+    },
+    {
+      "ProductId": "0x0C22",
+      "DisplayName": "Hydro H150i PRO XT",
+      "Protocol": "Hydro Platinum/XT",
+      "FanCount": 3,
+      "CanReadHydroAsetekPro": false
+    },
+    {
+      "ProductId": "0x0C29",
+      "DisplayName": "Hydro H60i PRO XT",
+      "Protocol": "Hydro Platinum/XT",
+      "FanCount": 1,
+      "CanReadHydroAsetekPro": false
+    },
+    {
+      "ProductId": "0x0C2A",
+      "DisplayName": "Commander CORE XT",
+      "Protocol": "Commander Core",
+      "FanCount": 0,
+      "CanReadHydroAsetekPro": false
+    },
+    {
+      "ProductId": "0x0C2D",
+      "DisplayName": "Hydro H100i PRO XT v2",
+      "Protocol": "Hydro Platinum/XT",
+      "FanCount": 2,
+      "CanReadHydroAsetekPro": false
+    },
+    {
+      "ProductId": "0x0C2E",
+      "DisplayName": "Hydro H115i PRO XT v2",
+      "Protocol": "Hydro Platinum/XT",
+      "FanCount": 2,
+      "CanReadHydroAsetekPro": false
+    },
+    {
+      "ProductId": "0x0C2F",
+      "DisplayName": "Hydro H150i PRO XT v2",
+      "Protocol": "Hydro Platinum/XT",
+      "FanCount": 3,
+      "CanReadHydroAsetekPro": false
+    },
+    {
+      "ProductId": "0x0C30",
+      "DisplayName": "Hydro H60i PRO XT v2",
+      "Protocol": "Hydro Platinum/XT",
+      "FanCount": 1,
+      "CanReadHydroAsetekPro": false
+    },
+    {
+      "ProductId": "0x0C32",
+      "DisplayName": "Commander CORE 2022",
+      "Protocol": "Commander Core",
+      "FanCount": 0,
+      "CanReadHydroAsetekPro": false
+    },
+    {
+      "ProductId": "0x0C34",
+      "DisplayName": "Hydro H60i Elite",
+      "Protocol": "Hydro Elite",
+      "FanCount": 1,
+      "CanReadHydroAsetekPro": false
+    },
+    {
+      "ProductId": "0x0C35",
+      "DisplayName": "Hydro H100i Elite",
+      "Protocol": "Hydro Elite",
+      "FanCount": 2,
+      "CanReadHydroAsetekPro": false
+    },
+    {
+      "ProductId": "0x0C36",
+      "DisplayName": "Hydro H115i Elite",
+      "Protocol": "Hydro Elite",
+      "FanCount": 2,
+      "CanReadHydroAsetekPro": false
+    },
+    {
+      "ProductId": "0x0C37",
+      "DisplayName": "Hydro H150i Elite",
+      "Protocol": "Hydro Elite",
+      "FanCount": 3,
+      "CanReadHydroAsetekPro": false
+    },
+    {
+      "ProductId": "0x0C3F",
+      "DisplayName": "iCUE LINK Hub",
+      "Protocol": "iCUE LINK",
+      "FanCount": 0,
+      "CanReadHydroAsetekPro": false
+    },
+    {
+      "ProductId": "0x0C40",
+      "DisplayName": "Hydro H100i Elite White",
+      "Protocol": "Hydro Elite",
+      "FanCount": 2,
+      "CanReadHydroAsetekPro": false
+    },
+    {
+      "ProductId": "0x0C41",
+      "DisplayName": "Hydro H150i Elite White",
+      "Protocol": "Hydro Elite",
+      "FanCount": 3,
+      "CanReadHydroAsetekPro": false
+    },
+    {
+      "ProductId": "0x0C42",
+      "DisplayName": "XC7 LCD Water Block",
+      "Protocol": "Hydro / Water Block",
+      "FanCount": 0,
+      "CanReadHydroAsetekPro": false
+    },
+    {
+      "ProductId": "0x0C56",
+      "DisplayName": "Commander Duo ARGB",
+      "Protocol": "Commander",
+      "FanCount": 0,
+      "CanReadHydroAsetekPro": false
+    }
+  ]
+}
