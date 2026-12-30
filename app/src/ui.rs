@@ -2,7 +2,7 @@
 use crate::fps_engine::Engine;
 use crate::overlay::{Config, Overlay};
 use crate::sensors::{self, Plan, Shared, Snapshot};
-use crate::widgets::{bold, rgb, sparkline};
+use crate::widgets::{arrow_up, bold, glyph_button, rgb, sparkline, triangle, Dir, Glyph};
 use argotherm_core::fps::{self, Stats};
 use argotherm_core::rows::{Row, Value};
 use argotherm_core::state::UiState;
@@ -23,13 +23,24 @@ fn opacity(level: u8) -> u8 {
     255 - level.min(10) * 14
 }
 
+/// Recadre sur le dessin (toutes les icônes paraissent alors de même taille) puis réduit proprement.
+fn icon_image(i: image::RgbaImage) -> egui::ColorImage {
+    let (mut x0, mut y0, mut x1, mut y1) = (i.width(), i.height(), 0, 0);
+    for (x, y, p) in i.enumerate_pixels() {
+        if p.0[3] > 20 {
+            (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x + 1), y1.max(y + 1));
+        }
+    }
+    let crop = if x1 > x0 && y1 > y0 { image::imageops::crop_imm(&i, x0, y0, x1 - x0, y1 - y0).to_image() } else { i };
+    let small = image::DynamicImage::ImageRgba8(crop).resize(80, 80, image::imageops::FilterType::Lanczos3).into_rgba8();
+    egui::ColorImage::from_rgba_unmultiplied([small.width() as usize, small.height() as usize], &small)
+}
+
 macro_rules! icons {
     ($ctx:expr, $($cat:literal => $file:literal),*) => {{
         let mut map = HashMap::new();
         $(if let Ok(i) = image::load_from_memory(include_bytes!(concat!("../../assets/", $file, ".ico"))) {
-            let i = i.into_rgba8();
-            let img = egui::ColorImage::from_rgba_unmultiplied([i.width() as usize, i.height() as usize], &i);
-            map.insert($cat, $ctx.load_texture($cat, img, egui::TextureOptions::LINEAR));
+            map.insert($cat, $ctx.load_texture($cat, icon_image(i.into_rgba8()), egui::TextureOptions::LINEAR));
         })*
         map
     }};
@@ -200,13 +211,18 @@ impl App {
         self.changed();
     }
 
+    /// Couleur du texte : blanc, sauf sur le thème clair (pas de gris, peu lisible sur certains écrans).
+    fn ink(&self) -> Color32 {
+        if self.state.skin == 5 { rgb(self.palette().text) } else { Color32::WHITE }
+    }
+
     fn value_color(&self, r: &Row) -> Color32 {
         let p = self.palette();
         match r.value {
             Value::Temp(t) => rgb(p.temp[temp_level(t, r.cat)]),
-            Value::Rpm(_) => rgb(p.text_fan),
-            _ if r.cat == "RAM" => rgb(p.text_ram),
-            _ => rgb(p.text_secondary),
+            Value::Rpm(_) if r.main => rgb(p.text_fan),
+            _ if r.cat == "RAM" && r.main => rgb(p.text_ram),
+            _ => self.ink(),
         }
     }
 
@@ -236,22 +252,20 @@ impl App {
             let value = rows.iter().find(|r| r.key == key).and_then(Row::temperature);
             let s = self.scale;
             ui.spacing_mut().item_spacing.x = 4.0 * s;
-            ui.label(RichText::new(key).size(11.0 * s).color(rgb(p.text_tiny)));
+            ui.label(bold(key, 11.0 * s).color(self.ink()));
             let text = value.map_or_else(|| "—".into(), |v| format!("{v:.0}°"));
             ui.label(bold(text, 18.0 * s).color(rgb(p.temp[temp_level(value, key)])));
             ui.add_space(8.0 * s);
         }
     }
 
-    fn icon_button(&self, ui: &mut egui::Ui, text: &str, tip: &str, on: bool) -> bool {
-        let p = self.palette();
-        let color = rgb(if on { p.temp[3] } else { p.text_secondary });
-        let button = egui::Button::new(RichText::new(text).size(13.0 * self.scale).color(color)).min_size(egui::vec2(22.0, 20.0) * self.scale).frame_when_inactive(false);
-        ui.add(button).on_hover_text(tip).clicked()
+    fn icon_button(&self, ui: &mut egui::Ui, glyph: Glyph, tip: &str, on: bool) -> bool {
+        let size = if self.state.expanded || self.menu { egui::vec2(30.0, 26.0) } else { egui::vec2(22.0, 20.0) * self.scale };
+        glyph_button(ui, glyph, size, self.ink(), on, tip)
     }
 
     pub fn close_button(&mut self, ui: &mut egui::Ui) {
-        if self.icon_button(ui, "×", "Fermer", false) {
+        if self.icon_button(ui, Glyph::Close, "Fermer", false) {
             if self.state.minimize_to_tray && cfg!(windows) {
                 self.persist();
                 ui.ctx().send_viewport_cmd(Cmd::Visible(false));
@@ -262,7 +276,7 @@ impl App {
     }
 
     fn pin_button(&mut self, ui: &mut egui::Ui) {
-        if self.icon_button(ui, "📌", "Toujours devant", self.state.pinned) {
+        if self.icon_button(ui, Glyph::Pin, "Toujours devant", self.state.pinned) {
             self.state.pinned = !self.state.pinned;
             self.apply_pin(ui.ctx());
             self.changed();
@@ -278,11 +292,11 @@ impl App {
                 ui.add_space(6.0);
             }
             ui.spacing_mut().item_spacing.x = 0.0;
-            if self.icon_button(ui, "⏷", "Développer", false) {
+            if self.icon_button(ui, Glyph::Triangle(Dir::Down), "Développer", false) {
                 self.set_expanded(true);
             }
             self.pin_button(ui);
-            if self.icon_button(ui, "☰", "Réglages", false) {
+            if self.icon_button(ui, Glyph::Menu, "Réglages", false) {
                 self.set_menu(true);
             }
             self.close_button(ui);
@@ -299,14 +313,14 @@ impl App {
                 ui.add_space(14.0);
                 ui.spacing_mut().item_spacing.x = 0.0;
                 self.pin_button(ui);
-                if self.icon_button(ui, "☰", "Réglages", false) {
+                if self.icon_button(ui, Glyph::Menu, "Réglages", false) {
                     self.set_menu(true);
                 }
                 self.close_button(ui);
             });
             ui.horizontal(|ui| {
                 self.temps(ui, rows);
-                if self.icon_button(ui, "⏷", "Développer", false) {
+                if self.icon_button(ui, Glyph::Triangle(Dir::Down), "Développer", false) {
                     self.set_expanded(true);
                 }
             });
@@ -322,10 +336,12 @@ impl App {
     fn expanded(&mut self, ui: &mut egui::Ui, snapshot: &Snapshot, stats: Stats, max_height: f32) {
         let p = self.palette();
         ui.horizontal(|ui| {
+            ui.set_min_height(28.0);
+            ui.add_space(4.0);
             ui.label(bold("Argotherm", 15.0));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 self.close_button(ui);
-                if self.icon_button(ui, "☰", "Réglages", false) {
+                if self.icon_button(ui, Glyph::Menu, "Réglages", false) {
                     self.set_menu(true);
                 }
                 self.pin_button(ui);
@@ -342,11 +358,11 @@ impl App {
                         self.fps_label(ui, stats);
                         let n = |v: Option<f64>| v.map_or_else(|| "—".to_string(), |v| format!("{v:.0}"));
                         if self.state.fps_lows {
-                            ui.label(RichText::new(format!("1% {}   0,1% {}", n(stats.low1), n(stats.low01))).color(rgb(p.text_secondary)));
+                            ui.label(RichText::new(format!("1% {}   0,1% {}", n(stats.low1), n(stats.low01))).color(self.ink()));
                         }
                     });
                     if let Some(engine) = &self.fps {
-                        ui.label(RichText::new(engine.status()).size(10.0).color(rgb(p.text_tiny)));
+                        ui.label(RichText::new(engine.status()).size(11.0).color(self.ink()));
                     }
                 });
             }
@@ -387,7 +403,7 @@ impl App {
             self.changed();
         }
         ui.vertical_centered(|ui| {
-            if ui.add(egui::Button::new(RichText::new("⏶  Réduire").size(11.0)).frame_when_inactive(false)).clicked() {
+            if glyph_button(ui, Glyph::Triangle(Dir::Up), egui::vec2(60.0, 24.0), self.ink(), false, "Réduire") {
                 self.set_expanded(false);
             }
         });
@@ -407,50 +423,63 @@ impl App {
         ui.painter().text(right, Align2::RIGHT_BOTTOM, text, self.font(size, strong), color).left()
     }
 
-    fn max_text(&self, row: &Row) -> Option<String> {
-        let max = self.maxima.get(&row.key).filter(|_| self.state.show_max && row.temperature().is_some())?;
-        Some(format!("max {max:.0}°"))
+    fn peak(&self, row: &Row) -> Option<f64> {
+        self.maxima.get(&row.key).copied().filter(|_| self.state.show_max && row.temperature().is_some())
     }
 
-    /// En-tête d'une carte : matériel à gauche, grande valeur alignée en colonne à droite.
+    /// En-tête d'une carte : flèche, grande icône, matériel, puis valeur et pic en colonne.
     fn main_row(&self, ui: &mut egui::Ui, row: &Row, children: bool) -> egui::Response {
-        let p = self.palette();
+        let ink = self.ink();
         let response = ui
             .horizontal(|ui| {
-                ui.set_min_height(36.0);
-                let chevron = match (children, self.open_groups.contains(&row.group)) {
-                    (true, true) => "⏷",
-                    (true, false) => "⏵",
-                    _ => " ",
-                };
-                ui.add_sized([10.0, 14.0], egui::Label::new(RichText::new(chevron).color(rgb(p.text_tiny))).selectable(false));
-                match self.icons.get(row.cat) {
-                    Some(icon) => ui.add(egui::Image::new((icon.id(), egui::vec2(22.0, 22.0)))),
-                    None => ui.allocate_response(egui::vec2(22.0, 14.0), egui::Sense::hover()),
-                };
-                ui.add_sized([40.0, 14.0], egui::Label::new(bold(row.label.as_str(), 12.5).color(rgb(p.text))).selectable(false));
-                let room = (ui.available_width() - 130.0).max(60.0);
+                ui.set_min_height(42.0);
+                ui.spacing_mut().item_spacing.x = 0.0;
+                let (chevron, _) = ui.allocate_exact_size(egui::vec2(12.0, 42.0), egui::Sense::hover());
+                if children {
+                    let dir = if self.open_groups.contains(&row.group) { Dir::Down } else { Dir::Right };
+                    triangle(ui.painter(), chevron.center(), 12.0, dir, ink);
+                }
+                ui.add_space(14.0);
+                let (slot, _) = ui.allocate_exact_size(egui::vec2(44.0, 42.0), egui::Sense::hover());
+                if let Some(icon) = self.icons.get(row.cat) {
+                    let size = icon.size_vec2();
+                    let size = size * (40.0 / size.x).min(36.0 / size.y);
+                    egui::Image::new((icon.id(), size)).paint_at(ui, egui::Rect::from_center_size(slot.center(), size));
+                }
+                ui.add_space(24.0);
+                let room = (ui.available_width() - 96.0).max(60.0);
                 ui.vertical(|ui| {
                     ui.set_width(room);
                     ui.spacing_mut().item_spacing.y = 0.0;
+                    ui.add_space(3.0);
                     let line = |text: RichText| egui::Label::new(text).selectable(false).truncate();
-                    ui.add(line(RichText::new(&row.name).size(13.0).color(rgb(p.text))));
+                    ui.add(line(RichText::new(&row.name).size(13.5).color(ink)));
                     if !row.hardware.is_empty() {
-                        ui.add(line(RichText::new(&row.hardware).size(10.5).color(rgb(p.text_tiny))));
+                        ui.add(line(RichText::new(&row.hardware).size(11.0).color(ink)));
                     }
                 });
-                let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 36.0), egui::Sense::hover());
+                let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 42.0), egui::Sense::hover());
                 let value = row.text();
                 let (number, unit, sub) = split_value(&value);
-                let extra = if sub.is_empty() { self.max_text(row) } else { Some(sub.to_string()) };
-                let bottom = if extra.is_some() { rect.top() + 24.0 } else { rect.top() + 29.0 };
-                let mut x = rect.right();
-                if !unit.is_empty() {
-                    x = self.put(ui, egui::pos2(x, bottom - 2.0), unit, 11.5, false, rgb(p.text_secondary)) - 3.0;
+                let peak = self.peak(row);
+                let two_lines = peak.is_some() || !sub.is_empty();
+                let top = if two_lines { rect.top() + 22.0 } else { rect.top() + 32.0 };
+                // Colonne d'unité fixe : la valeur et son pic s'alignent l'un sous l'autre.
+                let column = rect.right() - if unit == "°C" { 18.0 } else { 0.0 };
+                let mut x = column;
+                if unit == "°C" {
+                    self.put(ui, egui::pos2(rect.right(), top - 2.0), unit, 12.0, false, ink);
+                } else if !unit.is_empty() {
+                    x = self.put(ui, egui::pos2(rect.right(), top - 2.0), unit, 12.0, false, ink) - 4.0;
                 }
-                self.put(ui, egui::pos2(x, bottom), number, if number.len() > 9 { 14.0 } else { 21.0 }, true, self.value_color(row));
-                if let Some(extra) = extra {
-                    self.put(ui, egui::pos2(rect.right(), rect.bottom() + 1.0), &extra, 10.0, false, rgb(p.text_tiny));
+                self.put(ui, egui::pos2(x, top), number, if number.len() > 9 { 14.0 } else { 21.0 }, true, self.value_color(row));
+                let bottom = rect.bottom() + 1.0;
+                if let Some(max) = peak {
+                    self.put(ui, egui::pos2(rect.right(), bottom - 1.0), "°C", 11.0, false, ink);
+                    let left = self.put(ui, egui::pos2(column, bottom), &format!("{max:.0}"), 15.0, true, ink);
+                    arrow_up(ui.painter(), egui::pos2(left - 8.0, bottom - 9.0), 11.0, ink);
+                } else if !sub.is_empty() {
+                    self.put(ui, egui::pos2(rect.right(), bottom), sub, 15.0, true, ink);
                 }
             })
             .response;
@@ -460,27 +489,28 @@ impl App {
         response
     }
 
-    /// Ligne de détail : libellé discret, valeur alignée avec celle de l'en-tête.
+    /// Ligne de détail, alignée sous le nom du matériel.
     fn detail_row(&self, ui: &mut egui::Ui, row: &Row) {
         let p = self.palette();
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 21.0), egui::Sense::hover());
-        ui.painter().hline(rect.left() + 46.0..=rect.right(), rect.top(), (1.0_f32, rgb(p.border).gamma_multiply(0.6)));
+        let ink = self.ink();
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 22.0), egui::Sense::hover());
+        let indent = rect.left() + 94.0;
+        ui.painter().hline(indent..=rect.right(), rect.top(), (1.0_f32, rgb(p.border)));
         let value = row.text();
         let (number, unit, sub) = split_value(&value);
-        let color = if row.temperature().is_some() { self.value_color(row) } else { rgb(p.text) };
         let bottom = rect.bottom() - 2.0;
-        // Colonne des unités de largeur fixe : les chiffres s'alignent entre eux.
         let mut x = rect.right();
         if !unit.is_empty() {
-            self.put(ui, egui::pos2(x, bottom - 0.5), unit, 11.0, false, rgb(p.text_tiny));
-            x -= 38.0;
+            self.put(ui, egui::pos2(x, bottom - 0.5), unit, 11.5, false, ink);
+            x -= 40.0;
         }
         let number = if sub.is_empty() { number.to_string() } else { format!("{number} ({sub})") };
-        let left = self.put(ui, egui::pos2(x, bottom), &number, 13.0, true, color);
-        if let Some(max) = self.max_text(row) {
-            self.put(ui, egui::pos2(left - 10.0, bottom - 0.5), &max, 10.0, false, rgb(p.text_tiny));
+        let left = self.put(ui, egui::pos2(x, bottom), &number, 13.5, true, self.value_color(row));
+        if let Some(max) = self.peak(row) {
+            let left = self.put(ui, egui::pos2(left - 12.0, bottom), &format!("{max:.0}°"), 12.0, false, ink);
+            arrow_up(ui.painter(), egui::pos2(left - 6.0, bottom - 8.0), 9.0, ink);
         }
-        ui.painter().text(egui::pos2(rect.left() + 46.0, bottom), Align2::LEFT_BOTTOM, row.name.replace('\n', " "), self.font(12.5, false), rgb(p.text_secondary));
+        ui.painter().text(egui::pos2(indent, bottom), Align2::LEFT_BOTTOM, row.name.replace('\n', " "), self.font(12.5, false), ink);
     }
 
     fn record(&mut self, snapshot: &Snapshot) {
@@ -604,7 +634,7 @@ impl eframe::App for App {
 
         let p = self.palette();
         let mut visuals = if self.state.skin == 5 { egui::Visuals::light() } else { egui::Visuals::dark() };
-        visuals.override_text_color = Some(rgb(p.text));
+        visuals.override_text_color = Some(self.ink());
         visuals.selection.bg_fill = rgb(p.text_ram).gamma_multiply(0.45);
         visuals.selection.stroke.color = rgb(p.text);
         visuals.widgets.inactive.bg_fill = rgb(p.bar);

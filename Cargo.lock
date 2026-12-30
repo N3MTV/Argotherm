@@ -94,7 +94,7 @@ dependencies = [
 
 [[package]]
 name = "argotherm"
-version = "1.11.0"
+version = "1.12.0"
 dependencies = [
  "argotherm-core",
  "eframe",
@@ -108,7 +108,7 @@ dependencies = [
 
 [[package]]
 name = "argotherm-core"
-version = "1.11.0"
+version = "1.12.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -116,7 +116,7 @@ dependencies = [
 
 [[package]]
 name = "argotherm-installer"
-version = "1.11.0"
+version = "1.12.0"
 dependencies = [
  "argotherm-core",
  "eframe",
@@ -127,7 +127,7 @@ dependencies = [
 
 [[package]]
 name = "argotherm-uninstaller"
-version = "1.11.0"
+version = "1.12.0"
 dependencies = [
  "argotherm-core",
  "windows-sys 0.60.2",
@@ -4151,7 +4151,7 @@ checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
 
 [[package]]
 name = "xtask"
-version = "1.11.0"
+version = "1.12.0"
 
 [[package]]
 name = "yoke"

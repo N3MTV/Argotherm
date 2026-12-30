@@ -70,7 +70,7 @@ pub fn card(ui: &mut egui::Ui, fill: Color32, title: &str, add: impl FnOnce(&mut
     egui::Frame::new().fill(fill).corner_radius(8.0).inner_margin(10.0).show(ui, |ui| {
         ui.set_width(ui.available_width());
         if !title.is_empty() {
-            ui.label(bold(title, 11.0).weak());
+            ui.label(bold(title, 11.0));
         }
         add(ui);
     });
@@ -90,4 +90,67 @@ pub fn sparkline(ui: &mut egui::Ui, values: impl Iterator<Item = f64>, len: usiz
         })
         .collect();
     ui.painter().add(egui::Shape::line(points, egui::Stroke::new(1.5_f32, color)));
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Dir {
+    Up,
+    Down,
+    Right,
+}
+
+#[derive(Clone, Copy)]
+pub enum Glyph {
+    Pin,
+    Menu,
+    Close,
+    Triangle(Dir),
+}
+
+/// Triangle plein, dessiné pour rester net quelle que soit la police.
+pub fn triangle(painter: &egui::Painter, c: egui::Pos2, size: f32, dir: Dir, color: Color32) {
+    let h = size / 2.0;
+    let points = match dir {
+        Dir::Up => [(-h, h * 0.6), (0.0, -h * 0.6), (h, h * 0.6)],
+        Dir::Down => [(-h, -h * 0.6), (h, -h * 0.6), (0.0, h * 0.6)],
+        Dir::Right => [(-h * 0.6, -h), (h * 0.6, 0.0), (-h * 0.6, h)],
+    };
+    let points = points.map(|(x, y)| c + egui::vec2(x, y)).to_vec();
+    painter.add(egui::Shape::convex_polygon(points, color, egui::Stroke::NONE));
+}
+
+/// Flèche « pic atteint », à la place du mot « max ».
+pub fn arrow_up(painter: &egui::Painter, c: egui::Pos2, height: f32, color: Color32) {
+    let stroke = egui::Stroke::new(1.8_f32, color);
+    let (top, bottom, w) = (c - egui::vec2(0.0, height / 2.0), c + egui::vec2(0.0, height / 2.0), height * 0.32);
+    painter.line_segment([top, bottom], stroke);
+    painter.line_segment([top, top + egui::vec2(-w, w)], stroke);
+    painter.line_segment([top, top + egui::vec2(w, w)], stroke);
+}
+
+/// Bouton à icône dessinée ; `on` le met en évidence.
+pub fn glyph_button(ui: &mut egui::Ui, glyph: Glyph, size: egui::Vec2, color: Color32, on: bool, tip: &str) -> bool {
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    if on || response.hovered() {
+        ui.painter().rect_filled(rect, 5.0, color.gamma_multiply(if on { 0.22 } else { 0.12 }));
+    }
+    let (c, r) = (rect.center(), size.y * 0.30);
+    let stroke = egui::Stroke::new((size.y * 0.085).max(1.4), color);
+    let painter = ui.painter();
+    match glyph {
+        Glyph::Menu => {
+            for dy in [-r * 0.8, 0.0, r * 0.8] {
+                painter.line_segment([c + egui::vec2(-r, dy), c + egui::vec2(r, dy)], stroke);
+            }
+        }
+        Glyph::Close => {
+            painter.line_segment([c + egui::vec2(-r, -r), c + egui::vec2(r, r)], stroke);
+            painter.line_segment([c + egui::vec2(r, -r), c + egui::vec2(-r, r)], stroke);
+        }
+        Glyph::Pin => {
+            painter.text(c, egui::Align2::CENTER_CENTER, "📌", FontId::proportional(size.y * 0.68), color);
+        }
+        Glyph::Triangle(dir) => triangle(painter, c, size.y * 0.58, dir, color),
+    }
+    response.on_hover_text(tip).clicked()
 }

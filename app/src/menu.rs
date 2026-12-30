@@ -56,7 +56,7 @@ impl App {
         });
         card(ui, fill, "PERFORMANCES", |ui| {
             switch(ui, &mut self.state.anti_lag, "Anti-lag clavier et jeu", accent);
-            ui.label(egui::RichText::new("Espace les lectures quand une autre fenêtre est active.").size(11.0).weak());
+            ui.label(egui::RichText::new("Espace les lectures quand une autre fenêtre est active.").size(11.0));
         });
         card(ui, fill, "ALERTES DE TEMPÉRATURE", |ui| {
             let s = &mut self.state;
@@ -122,7 +122,7 @@ impl App {
                 switch(ui, &mut s.overlay_temps, "Ajouter les températures CPU / GPU", accent);
                 switch(ui, &mut s.overlay_locked, "Verrouiller (les clics traversent)", accent);
                 switch(ui, &mut s.hotkey, "Ctrl+Alt+F : masquer / afficher", accent);
-                ui.label(egui::RichText::new("Verrouillé ou à 10 : maintenir Alt pour le déplacer.").size(11.0).weak());
+                ui.label(egui::RichText::new("Verrouillé ou à 10 : maintenir Alt pour le déplacer.").size(11.0));
             });
         });
         card(ui, fill, "TEXTE", |ui| {
@@ -154,7 +154,7 @@ impl App {
             switch(ui, &mut s.memory, "Mémoire RAM", accent);
             switch(ui, &mut s.storage, "Stockage", accent);
             if drives.is_empty() {
-                ui.label(egui::RichText::new("Aucun disque détecté").size(11.0).weak());
+                ui.label(egui::RichText::new("Aucun disque détecté").size(11.0));
             }
             ui.add_enabled_ui(s.storage, |ui| {
                 ui.indent("disques", |ui| {
