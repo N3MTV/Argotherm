@@ -39,6 +39,7 @@ mod imp {
     use windows_sys::Win32::System::Diagnostics::Debug::MessageBeep;
     use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND};
     use super::Edges;
+    use windows_sys::Win32::Graphics::Gdi::{CombineRgn, CreatePolygonRgn, CreateRoundRectRgn, DeleteObject, SetWindowRgn, RGN_OR, WINDING};
     use windows_sys::Win32::System::JobObjects::*;
     use windows_sys::Win32::System::Performance::*;
     use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
@@ -195,6 +196,25 @@ mod imp {
 
     fn move_to(h: HWND, x: i32, y: i32) {
         unsafe { SetWindowPos(h, std::ptr::null_mut(), x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) };
+    }
+
+    /// Découpe la fenêtre : corps arrondi de hauteur `body` et flèche qui dépasse dessous
+    /// (`(corps, rayon, polygone)` en pixels). `None` rend la fenêtre entière.
+    pub fn set_shape(title: &str, shape: Option<(i32, i32, i32, Vec<(i32, i32)>)>) {
+        let Some(h) = find(title, true) else { return };
+        unsafe {
+            let Some((width, body, radius, arrow)) = shape else {
+                SetWindowRgn(h, std::ptr::null_mut(), 1);
+                return;
+            };
+            let region = CreateRoundRectRgn(0, 0, width + 1, body + 1, radius * 2, radius * 2);
+            let points: Vec<windows_sys::Win32::Foundation::POINT> = arrow.iter().map(|&(x, y)| windows_sys::Win32::Foundation::POINT { x, y }).collect();
+            let tip = CreatePolygonRgn(points.as_ptr(), points.len() as i32, WINDING);
+            CombineRgn(region, region, tip, RGN_OR);
+            DeleteObject(tip);
+            // La région appartient ensuite à Windows.
+            SetWindowRgn(h, region, 1);
+        }
     }
 
     /// Un bouton de la souris est-il enfoncé (déplacement en cours) ?
@@ -394,6 +414,7 @@ mod imp {
     pub fn raise(_: &str) {}
     pub fn keep_on_screen(_: &str) {}
     pub fn style_window(_: &str, _: u8) {}
+    pub fn set_shape(_: &str, _: Option<(i32, i32, i32, Vec<(i32, i32)>)>) {}
     pub fn mouse_down() -> bool {
         false
     }

@@ -40,6 +40,8 @@ pub struct UiState {
     pub overlay_locked: bool,
     pub hotkey: bool,
     /// Aimante la fenêtre aux bords et aux coins de l'écran.
+    /// Taille de la vue réduite classique (la barre compacte a la sienne, `bar_scale`).
+    pub classic_scale: u16,
     pub snap: bool,
     /// Ordre des catégories de la vue développée.
     pub order: Vec<String>,
@@ -75,7 +77,7 @@ impl Default for UiState {
             fps_size: 1, fps_color: "Blanc".into(), fps_detached: false, fps_transparency: 0,
             fps_pos: None, compact_bar: false, size_level: 8, refresh_ms: 500, minimize_to_tray: false,
             motherboard: true, cooling: true, memory: true, storage: true,
-            anti_lag: true, bar_scale: 85, history: false, alerts: false, alert_sound: true, alert_cpu: 85, alert_gpu: 83,
+            anti_lag: true, bar_scale: 85, classic_scale: 110, history: false, alerts: false, alert_sound: true, alert_cpu: 85, alert_gpu: 83,
             overlay_temps: false, overlay_locked: false, hotkey: false,
             snap: false, order: parse_order(""), show_cpu: true, show_gpu: true,
             disabled_storage: BTreeSet::new(), other: BTreeMap::new(),
@@ -188,6 +190,7 @@ impl UiState {
                 "FpsOverlayTemps" => s.overlay_temps = b,
                 "FpsOverlayLocked" => s.overlay_locked = b,
                 "FpsOverlayHotkey" => s.hotkey = b,
+                "ClassicScale" => s.classic_scale = n.map_or(s.classic_scale, |n| n.clamp(70, 160) as u16),
                 "SnapToEdges" => s.snap = b,
                 "CategoryOrder" => s.order = parse_order(v),
                 "ShowCpu" => s.show_cpu = !v.eq_ignore_ascii_case("false"),
@@ -243,6 +246,7 @@ impl UiState {
             format!("FpsOverlayTemps={}", b(self.overlay_temps)),
             format!("FpsOverlayLocked={}", b(self.overlay_locked)),
             format!("FpsOverlayHotkey={}", b(self.hotkey)),
+            format!("ClassicScale={}", self.classic_scale),
             format!("SnapToEdges={}", b(self.snap)),
             format!("CategoryOrder={}", self.order.join(",")),
             format!("ShowCpu={}", b(self.show_cpu)),

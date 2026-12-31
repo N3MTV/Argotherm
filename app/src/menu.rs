@@ -72,7 +72,8 @@ impl App {
     fn display(&mut self, ui: &mut egui::Ui, accent: egui::Color32, fill: egui::Color32) {
         card(ui, fill, "VUE RÉDUITE", |ui| {
             choice(ui, &mut self.state.compact_bar, &[(false, "Classique"), (true, "Barre compacte")]);
-            ui.add(egui::Slider::new(&mut self.state.bar_scale, 70..=160).step_by(5.0).suffix(" %").text("Taille"));
+            let scale = if self.state.compact_bar { &mut self.state.bar_scale } else { &mut self.state.classic_scale };
+            ui.add(egui::Slider::new(scale, 70..=160).step_by(5.0).suffix(" %").text("Taille"));
             switch(ui, &mut self.state.snap, "Aimanter la fenêtre aux bords et coins", accent);
         });
         card(ui, fill, "CATÉGORIES (VUE DÉVELOPPÉE)", |ui| self.categories(ui, accent));

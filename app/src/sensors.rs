@@ -132,7 +132,8 @@ pub fn spawn(dir: PathBuf, demo: Option<PathBuf>, plan: Plan, shared: Shared, re
         let mut dump = std::env::args().any(|a| a == "--debug");
         let mut alarm = Alarm::default();
         // USB Corsair : au plus une lecture toutes les 4 s.
-        let mut corsair_cache: Option<(Instant, Option<Reading>)> = None;
+        let mut corsair_last: Option<(Instant, Reading)> = None;
+        let mut corsair_tried: Option<Instant> = None;
         let mut seq = 0;
         let mut zones: Option<Option<crate::win::ThermalZones>> = None;
         let mut health = fallback::Health::new();
@@ -224,10 +225,25 @@ pub fn spawn(dir: PathBuf, demo: Option<PathBuf>, plan: Plan, shared: Shared, re
             let (total, free) = crate::win::memory();
             system_names.ram_total = total;
             system_names.ram_free = free;
-            if detail && plan.cooling && corsair_cache.as_ref().is_none_or(|c| c.0.elapsed() >= Duration::from_secs(4)) {
-                corsair_cache = Some((started, crate::corsair_io::read(&dir)));
+            if detail && plan.cooling && corsair_tried.is_none_or(|t| t.elapsed() >= Duration::from_secs(4)) {
+                // Une lecture USB ratée (iCUE, périphérique occupé) ne doit pas faire basculer
+                // la ligne sur le ventilateur par défaut : on garde la dernière réussie 10 min.
+                let fresh = crate::corsair_io::read(&dir).filter(|r| r.liquid.is_some() || r.pump.is_some());
+                match fresh {
+                    Some(mut reading) => {
+                        if let Some((_, previous)) = &corsair_last {
+                            reading.liquid = reading.liquid.or(previous.liquid);
+                            reading.pump = reading.pump.or(previous.pump);
+                        }
+                        corsair_last = Some((started, reading));
+                    }
+                    None => {
+                        corsair_last = corsair_last.filter(|c| c.0.elapsed() < Duration::from_secs(600));
+                    }
+                }
+                corsair_tried = Some(started);
             }
-            let corsair = corsair_cache.as_ref().filter(|_| plan.cooling).and_then(|c| c.1.as_ref());
+            let corsair = corsair_last.as_ref().filter(|_| plan.cooling).map(|c| &c.1);
             // En cas de panne, aucune ancienne valeur n'est conservée à l'écran.
             let hardware: Vec<Hardware> = hardware.unwrap_or_default();
             let options = Options { motherboard: plan.motherboard, cooling: plan.cooling, memory: plan.memory, storage: plan.storage, disabled_storage: &plan.disabled_storage };
