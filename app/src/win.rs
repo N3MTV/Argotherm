@@ -132,6 +132,7 @@ mod imp {
     pub fn style_window(title: &str, opacity: u8) {
         let Some(h) = find(title, true) else { return };
         unsafe {
+            hide_from_taskbar(h);
             let ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
             let layered = ex & WS_EX_LAYERED as isize != 0;
             if !layered {
@@ -145,6 +146,30 @@ mod imp {
             let mut current = 0u8;
             if !layered || GetLayeredWindowAttributes(h, std::ptr::null_mut(), &mut current, std::ptr::null_mut()) == 0 || current != opacity {
                 SetLayeredWindowAttributes(h, 0, opacity, LWA_ALPHA);
+            }
+        }
+    }
+
+    /// Une fenêtre « possédée » par une fenêtre invisible n'a pas de bouton dans la barre des tâches :
+    /// Argotherm ne reste accessible que par l'icône près de l'heure.
+    unsafe fn hide_from_taskbar(h: HWND) {
+        static OWNER: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+        unsafe {
+            if GetWindowLongPtrW(h, GWLP_HWNDPARENT) != 0 {
+                return;
+            }
+            let owner = *OWNER.get_or_init(|| {
+                let class = wide("STATIC");
+                CreateWindowExW(WS_EX_TOOLWINDOW, class.as_ptr(), std::ptr::null(), WS_POPUP, 0, 0, 0, 0, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null()) as usize
+            });
+            // Le bouton déjà affiché ne disparaît qu'après avoir masqué puis remontré la fenêtre.
+            let visible = IsWindowVisible(h) != 0;
+            if visible {
+                ShowWindow(h, SW_HIDE);
+            }
+            SetWindowLongPtrW(h, GWLP_HWNDPARENT, owner as isize);
+            if visible {
+                ShowWindow(h, SW_SHOW);
             }
         }
     }

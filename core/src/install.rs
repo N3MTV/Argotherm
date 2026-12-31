@@ -2,6 +2,8 @@
 use std::path::{Component, Path, PathBuf};
 
 pub const UNINSTALLER: &str = "Désinstaller Argotherm.exe";
+/// Conservée après désinstallation, pour reproposer le même dossier.
+pub const APP_KEY: &str = r"SOFTWARE\Argotherm";
 pub const UNINSTALL_KEY: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Argotherm";
 
 /// Fichiers Argotherm connus (versions Rust et C#). Rien d'autre n'est jamais supprimé.

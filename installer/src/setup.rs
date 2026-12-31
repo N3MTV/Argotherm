@@ -1,4 +1,4 @@
-use argotherm_core::install::{remove_files, safe_join, KNOWN_FILES, UNINSTALLER, UNINSTALL_KEY};
+use argotherm_core::install::{remove_files, safe_join, APP_KEY, KNOWN_FILES, UNINSTALLER, UNINSTALL_KEY};
 use eframe::egui;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -58,6 +58,8 @@ fn shortcut(folder: &str, dir: &Path) -> bool {
 fn register(dir: &Path, files: &[String]) -> std::io::Result<()> {
     let (key, _) = RegKey::predef(HKEY_LOCAL_MACHINE).create_subkey(UNINSTALL_KEY)?;
     let uninstaller = dir.join(UNINSTALLER);
+    let (app, _) = RegKey::predef(HKEY_LOCAL_MACHINE).create_subkey(APP_KEY)?;
+    app.set_value("LastInstallDir", &dir.as_os_str())?;
     key.set_value("DisplayName", &"Argotherm")?;
     key.set_value("DisplayVersion", &argotherm_core::VERSION)?;
     key.set_value("Publisher", &"Argotherm")?;
@@ -148,13 +150,162 @@ fn install(dir: &Path, desktop: bool, menu: bool, log: &Sender<String>) -> Resul
     Ok(())
 }
 
+/// Ce que le registre sait d'une installation précédente.
+struct Previous {
+    dir: Option<String>,
+    /// Version installée et encore présente sur le disque.
+    version: Option<String>,
+}
+
+fn previous() -> Previous {
+    let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
+    let read = |key: &str, name: &str| hklm.open_subkey(key).and_then(|k| k.get_value::<String, _>(name)).ok().filter(|v| !v.is_empty());
+    let installed = read(UNINSTALL_KEY, "InstallLocation");
+    let version = installed
+        .as_ref()
+        .filter(|d| Path::new(d).join("Argotherm.exe").is_file())
+        .map(|_| read(UNINSTALL_KEY, "DisplayVersion").unwrap_or_else(|| "?".into()));
+    Previous { dir: installed.or_else(|| read(APP_KEY, "LastInstallDir")), version }
+}
+
+const ACCENT: egui::Color32 = egui::Color32::from_rgb(59, 130, 246);
+const CARD: egui::Color32 = egui::Color32::from_rgb(34, 34, 40);
+
 struct App {
     dir: String,
     desktop: bool,
     menu: bool,
+    previous: Previous,
+    logo: Option<egui::TextureHandle>,
     lines: Vec<String>,
     job: Option<(Receiver<String>, std::thread::JoinHandle<Result<(), String>>)>,
     done: bool,
+    error: Option<String>,
+}
+
+fn title(text: impl Into<String>, size: f32) -> egui::RichText {
+    egui::RichText::new(text).font(egui::FontId::new(size, egui::FontFamily::Name("bold".into())))
+}
+
+fn card(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+    egui::Frame::new().fill(CARD).corner_radius(10.0).inner_margin(14.0).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        add(ui);
+    });
+    ui.add_space(10.0);
+}
+
+fn primary(ui: &mut egui::Ui, text: &str) -> bool {
+    let button = egui::Button::new(title(text, 16.0).color(egui::Color32::WHITE)).fill(ACCENT).corner_radius(8.0);
+    ui.add_sized([ui.available_width(), 42.0], button).clicked()
+}
+
+fn setup_style(ctx: &egui::Context) {
+    let mut fonts = egui::FontDefinitions::default();
+    let windows = std::env::var_os("WINDIR").map(PathBuf::from).unwrap_or_default().join("Fonts");
+    let mut bold = fonts.families.get(&egui::FontFamily::Proportional).cloned().unwrap_or_default();
+    for (file, is_bold) in [("segoeui.ttf", false), ("segoeuib.ttf", true)] {
+        if let Ok(data) = std::fs::read(windows.join(file)) {
+            fonts.font_data.insert(file.into(), std::sync::Arc::new(egui::FontData::from_owned(data)));
+            if is_bold {
+                bold.insert(0, file.into());
+            } else {
+                fonts.families.entry(egui::FontFamily::Proportional).or_default().insert(0, file.into());
+            }
+        }
+    }
+    fonts.families.insert(egui::FontFamily::Name("bold".into()), bold);
+    ctx.set_fonts(fonts);
+    // Forcé : sinon le thème clair de Windows rend le texte illisible sur les cartes.
+    ctx.set_theme(egui::Theme::Dark);
+    let mut visuals = egui::Visuals::dark();
+    visuals.panel_fill = egui::Color32::from_rgb(22, 22, 26);
+    visuals.override_text_color = Some(egui::Color32::WHITE);
+    visuals.selection.bg_fill = ACCENT;
+    ctx.set_visuals(visuals);
+    ctx.all_styles_mut(|s| {
+        s.spacing.item_spacing = egui::vec2(8.0, 8.0);
+        s.spacing.button_padding = egui::vec2(14.0, 6.0);
+        s.spacing.icon_width = 18.0;
+    });
+    ctx.send_viewport_cmd(egui::ViewportCommand::SetTheme(egui::SystemTheme::Dark));
+}
+
+impl App {
+    fn start_install(&mut self) {
+        self.lines.clear();
+        self.error = None;
+        let (tx, rx) = channel();
+        let (dir, desktop, menu) = (PathBuf::from(self.dir.trim()), self.desktop, self.menu);
+        self.job = Some((rx, std::thread::spawn(move || install(&dir, desktop, menu, &tx))));
+    }
+
+    fn form(&mut self, ui: &mut egui::Ui) {
+        if let Some(version) = &self.previous.version {
+            card(ui, |ui| {
+                ui.label(title(format!("Version {version} déjà installée"), 14.0));
+                ui.label(self.previous.dir.as_deref().unwrap_or_default());
+            });
+        }
+        card(ui, |ui| {
+            ui.label(title("Dossier d'installation", 14.0));
+            ui.horizontal(|ui| {
+                let width = ui.available_width() - 110.0;
+                ui.add(egui::TextEdit::singleline(&mut self.dir).desired_width(width).margin(egui::vec2(8.0, 6.0)));
+                if ui.button("Parcourir...").clicked() {
+                    if let Some(mut p) = rfd::FileDialog::new().pick_folder() {
+                        if !p.file_name().is_some_and(|n| n.eq_ignore_ascii_case("Argotherm")) {
+                            p.push("Argotherm");
+                        }
+                        self.dir = p.display().to_string();
+                    }
+                }
+            });
+        });
+        card(ui, |ui| {
+            ui.checkbox(&mut self.desktop, "Raccourci sur le bureau");
+            ui.checkbox(&mut self.menu, "Raccourci dans le menu Démarrer");
+        });
+        let action = if self.previous.version.is_some() { "Mettre à jour" } else { "Installer" };
+        if primary(ui, action) {
+            self.start_install();
+        }
+        if self.previous.version.is_some() {
+            ui.vertical_centered(|ui| {
+                if ui.button("Désinstaller Argotherm").clicked() {
+                    let uninstaller = Path::new(self.previous.dir.as_deref().unwrap_or_default()).join(UNINSTALLER);
+                    // Le désinstalleur demande lui-même la confirmation.
+                    match Command::new(&uninstaller).spawn() {
+                        Ok(_) => ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close),
+                        Err(e) => self.error = Some(format!("Désinstalleur introuvable : {e}")),
+                    }
+                }
+            });
+        }
+    }
+
+    fn progress(&mut self, ui: &mut egui::Ui) {
+        // Les fichiers copiés sont journalisés avec deux espaces devant leur nom.
+        let copied = self.lines.iter().filter(|l| l.starts_with("  ")).count();
+        let ratio = if self.done { 1.0 } else { (copied as f32 / PAYLOAD.len().max(1) as f32).min(0.95) };
+        card(ui, |ui| {
+            let step = self.lines.iter().rev().find(|l| !l.starts_with("  ")).cloned().unwrap_or_else(|| "Préparation...".into());
+            ui.label(title(step, 14.0));
+            ui.add(egui::ProgressBar::new(ratio).fill(ACCENT).desired_height(8.0));
+        });
+        if self.done {
+            if primary(ui, "Lancer Argotherm") {
+                let exe = Path::new(self.dir.trim()).join("Argotherm.exe");
+                let _ = Command::new(&exe).current_dir(self.dir.trim()).spawn();
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            ui.vertical_centered(|ui| {
+                if ui.button("Fermer").clicked() {
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            });
+        }
+    }
 }
 
 impl eframe::App for App {
@@ -169,53 +320,68 @@ impl eframe::App for App {
                 self.lines.extend(rx.try_iter());
                 match thread.join() {
                     Ok(Ok(())) => self.done = true,
-                    Ok(Err(e)) => self.lines.push(format!("ERREUR : {e}")),
-                    Err(_) => self.lines.push("ERREUR : arrêt inattendu".into()),
+                    Ok(Err(e)) => self.error = Some(e),
+                    Err(_) => self.error = Some("Arrêt inattendu".into()),
                 }
+                ctx.request_repaint();
             }
         }
-        egui::CentralPanel::default().show(ctx, |ui| {
-            ui.heading(format!("Installer Argotherm V{}", argotherm_core::VERSION));
-            ui.add_enabled_ui(self.job.is_none() && !self.done, |ui| {
-                ui.horizontal(|ui| {
-                    ui.text_edit_singleline(&mut self.dir);
-                    if ui.button("Parcourir...").clicked() {
-                        if let Some(mut p) = rfd::FileDialog::new().pick_folder() {
-                            if !p.file_name().is_some_and(|n| n.eq_ignore_ascii_case("Argotherm")) {
-                                p.push("Argotherm");
-                            }
-                            self.dir = p.display().to_string();
-                        }
-                    }
+        egui::CentralPanel::default().frame(egui::Frame::central_panel(&ctx.style()).inner_margin(20.0)).show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                if let Some(logo) = &self.logo {
+                    ui.add(egui::Image::new((logo.id(), egui::vec2(48.0, 48.0))));
+                }
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    ui.label(title("Argotherm", 24.0));
+                    ui.label(format!("Installation de la version {}", argotherm_core::VERSION));
                 });
-                ui.checkbox(&mut self.desktop, "Raccourci sur le bureau");
-                ui.checkbox(&mut self.menu, "Raccourci dans le menu Démarrer");
-                if ui.button("Installer").clicked() {
-                    self.lines.clear();
-                    let (tx, rx) = channel();
-                    let (dir, desktop, menu) = (PathBuf::from(self.dir.trim()), self.desktop, self.menu);
-                    self.job = Some((rx, std::thread::spawn(move || install(&dir, desktop, menu, &tx))));
-                }
             });
-            if self.done && ui.button("Terminer").clicked() {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            ui.add_space(8.0);
+            if let Some(error) = &self.error {
+                card(ui, |ui| {
+                    ui.colored_label(egui::Color32::from_rgb(248, 113, 113), error);
+                });
             }
-            ui.separator();
-            egui::ScrollArea::vertical().stick_to_bottom(true).show(ui, |ui| {
-                for line in &self.lines {
-                    ui.monospace(line);
-                }
-            });
+            if self.job.is_some() || self.done {
+                self.progress(ui);
+            } else {
+                self.form(ui);
+            }
+            if !self.lines.is_empty() {
+                ui.collapsing("Détails", |ui| {
+                    egui::ScrollArea::vertical().stick_to_bottom(true).show(ui, |ui| {
+                        for line in &self.lines {
+                            ui.monospace(line);
+                        }
+                    });
+                });
+            }
         });
     }
 }
 
 pub fn run() {
     let program_files = std::env::var("ProgramFiles").unwrap_or_else(|_| r"C:\Program Files".into());
-    let app = App { dir: format!(r"{program_files}\Argotherm"), desktop: true, menu: true, lines: Vec::new(), job: None, done: false };
-    let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([520.0, 380.0]),
-        ..Default::default()
-    };
-    let _ = eframe::run_native("Installer Argotherm", options, Box::new(|_| Ok(Box::new(app))));
+    let previous = previous();
+    let dir = previous.dir.clone().unwrap_or_else(|| format!(r"{program_files}\Argotherm"));
+    let icon = image::load_from_memory(include_bytes!("../../assets/Argotherm.ico")).ok().map(|i| i.into_rgba8());
+    let mut viewport = egui::ViewportBuilder::default().with_inner_size([520.0, 500.0]).with_resizable(false);
+    if let Some(i) = &icon {
+        viewport = viewport.with_icon(egui::IconData { rgba: i.as_raw().clone(), width: i.width(), height: i.height() });
+    }
+    let options = eframe::NativeOptions { viewport, centered: true, ..Default::default() };
+    let _ = eframe::run_native(
+        "Installer Argotherm",
+        options,
+        Box::new(move |cc| {
+            setup_style(&cc.egui_ctx);
+            let logo = icon.map(|i| {
+                let i = image::imageops::resize(&i, 96, 96, image::imageops::FilterType::Lanczos3);
+                let image = egui::ColorImage::from_rgba_unmultiplied([96, 96], i.as_raw());
+                cc.egui_ctx.load_texture("logo", image, egui::TextureOptions::LINEAR)
+            });
+            Ok(Box::new(App { dir, desktop: true, menu: true, previous, logo, lines: Vec::new(), job: None, done: false, error: None }))
+        }),
+    );
 }

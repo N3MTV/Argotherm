@@ -1,4 +1,4 @@
-# Argotherm 1.14.0 – Rust port
+# Argotherm 1.15.0 – Rust port
 
 ## Anti-lag, overlay et menu
 
