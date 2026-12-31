@@ -37,7 +37,7 @@ mod imp {
     use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HWND, RECT};
     use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
     use windows_sys::Win32::System::Diagnostics::Debug::MessageBeep;
-    use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND};
+    use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_COLOR_DEFAULT, DWMWA_COLOR_NONE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DWMWCP_ROUND};
     use super::Edges;
     use windows_sys::Win32::Graphics::Gdi::{CombineRgn, CreatePolygonRgn, CreateRoundRectRgn, DeleteObject, SetWindowRgn, RGN_OR, WINDING};
     use windows_sys::Win32::System::JobObjects::*;
@@ -142,15 +142,19 @@ mod imp {
 
     /// Opacité de toute la fenêtre (comme la version d'origine) et coins arrondis de Windows 11.
     /// Réappliqué à chaque image car winit réécrit parfois le style de la fenêtre.
-    pub fn style_window(title: &str, opacity: u8) {
+    pub fn style_window(title: &str, opacity: u8, shaped: bool) {
         let Some(h) = find(title, true) else { return };
         unsafe {
             hide_from_taskbar(h);
+            // Découpée (vue classique), la fenêtre ne doit pas avoir le cadre de Windows 11 :
+            // il entourerait aussi la zone de la flèche, sous l'interface.
+            let corners: i32 = if shaped { DWMWCP_DONOTROUND } else { DWMWCP_ROUND };
+            DwmSetWindowAttribute(h, DWMWA_WINDOW_CORNER_PREFERENCE as u32, (&raw const corners).cast(), 4);
+            let border: u32 = if shaped { DWMWA_COLOR_NONE } else { DWMWA_COLOR_DEFAULT };
+            DwmSetWindowAttribute(h, DWMWA_BORDER_COLOR as u32, (&raw const border).cast(), 4);
             let ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
             let layered = ex & WS_EX_LAYERED as isize != 0;
             if !layered {
-                let round: i32 = DWMWCP_ROUND;
-                DwmSetWindowAttribute(h, DWMWA_WINDOW_CORNER_PREFERENCE as u32, (&raw const round).cast(), 4);
                 if opacity == 255 {
                     return;
                 }
@@ -413,7 +417,7 @@ mod imp {
     }
     pub fn raise(_: &str) {}
     pub fn keep_on_screen(_: &str) {}
-    pub fn style_window(_: &str, _: u8) {}
+    pub fn style_window(_: &str, _: u8, _: bool) {}
     pub fn set_shape(_: &str, _: Option<(i32, i32, i32, Vec<(i32, i32)>)>) {}
     pub fn mouse_down() -> bool {
         false

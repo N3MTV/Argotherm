@@ -362,8 +362,10 @@ impl App {
         let header = egui::Rect::from_min_size(at(2.0, 2.0), egui::vec2(width - 4.0 * k, 22.0 * k));
         let round = radius.min(12.0) as u8;
         painter.rect_filled(header, egui::CornerRadius { nw: round, ne: round, sw: 0, se: 0 }, rgb(p.card));
-        let border = if snapshot_alert { rgb(p.temp[5]) } else { rgb(style.card_border.unwrap_or(p.border)) };
-        painter.rect_stroke(card, radius, ((if snapshot_alert { 2.0 } else { 1.0 }) * k, border), egui::StrokeKind::Inside);
+        // Bordure gris clair attachée à l'interface ; les designs gardent leur contour propre.
+        let grey = if style.light { 0x94a3b8 } else { 0x6c6d70 };
+        let border = if snapshot_alert { rgb(p.temp[5]) } else { rgb(style.card_border.unwrap_or(grey)) };
+        painter.rect_stroke(card, radius, ((if snapshot_alert { 2.0 } else { 1.5 }) * k, border), egui::StrokeKind::Inside);
 
         painter.text(at(13.0, 13.0), egui::Align2::LEFT_CENTER, "ARGOTHERM", self.font(12.0 * k, true), self.ink());
         let button = |x: f32| egui::Rect::from_min_size(at(x, 3.0), egui::vec2(24.0, 20.0) * k);
@@ -950,7 +952,7 @@ impl eframe::App for App {
             self.settle = 3;
         }
         // Hors Windows, pas d'opacité globale : seul l'essai de l'interface est concerné.
-        crate::win::style_window(crate::tray::TITLE, opacity(self.state.transparency));
+        crate::win::style_window(crate::tray::TITLE, opacity(self.state.transparency), self.shape.is_some());
         // Attend que la fenêtre ait sa nouvelle taille avant de la découper.
         if self.shape != self.applied_shape && self.settle <= 1 {
             crate::win::set_shape(crate::tray::TITLE, self.shape.clone());
