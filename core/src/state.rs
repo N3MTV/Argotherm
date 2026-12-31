@@ -39,10 +39,30 @@ pub struct UiState {
     pub overlay_temps: bool,
     pub overlay_locked: bool,
     pub hotkey: bool,
+    /// Aimante la fenêtre aux bords et aux coins de l'écran.
+    pub snap: bool,
+    /// Ordre des catégories de la vue développée.
+    pub order: Vec<String>,
+    /// CPU et GPU restent lus : seul leur affichage développé se masque.
+    pub show_cpu: bool,
+    pub show_gpu: bool,
     /// Noms en clair des disques désactivés.
     pub disabled_storage: BTreeSet<String>,
     /// Clés inconnues conservées telles quelles.
     other: BTreeMap<String, String>,
+}
+
+pub const CATEGORIES: [&str; 6] = ["CPU", "GPU", "CM", "REFR", "RAM", "STORAGE"];
+
+/// Ordre enregistré, complété par les catégories absentes et débarrassé des doublons.
+fn parse_order(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for name in text.split(',').map(str::trim).chain(CATEGORIES) {
+        if CATEGORIES.contains(&name) && !out.iter().any(|o| o == name) {
+            out.push(name.to_string());
+        }
+    }
+    out
 }
 
 pub const REFRESH_CHOICES: [u64; 5] = [500, 1000, 2000, 5000, 10000];
@@ -57,6 +77,7 @@ impl Default for UiState {
             motherboard: true, cooling: true, memory: true, storage: true,
             anti_lag: true, bar_scale: 85, history: false, alerts: false, alert_sound: true, alert_cpu: 85, alert_gpu: 83,
             overlay_temps: false, overlay_locked: false, hotkey: false,
+            snap: false, order: parse_order(""), show_cpu: true, show_gpu: true,
             disabled_storage: BTreeSet::new(), other: BTreeMap::new(),
         }
     }
@@ -90,6 +111,34 @@ pub fn b64_decode(text: &str) -> Option<Vec<u8>> {
 }
 
 impl UiState {
+    /// Rang d'affichage d'un groupe ("CPU", "STORAGE:…").
+    pub fn rank(&self, group: &str) -> usize {
+        let category = group.split(':').next().unwrap_or(group);
+        self.order.iter().position(|c| c == category).unwrap_or(self.order.len())
+    }
+
+    pub fn shows(&self, category: &str) -> bool {
+        match category {
+            "CPU" => self.show_cpu,
+            "GPU" => self.show_gpu,
+            "CM" => self.motherboard,
+            "REFR" => self.cooling,
+            "RAM" => self.memory,
+            _ => self.storage,
+        }
+    }
+
+    pub fn set_shown(&mut self, category: &str, on: bool) {
+        match category {
+            "CPU" => self.show_cpu = on,
+            "GPU" => self.show_gpu = on,
+            "CM" => self.motherboard = on,
+            "REFR" => self.cooling = on,
+            "RAM" => self.memory = on,
+            _ => self.storage = on,
+        }
+    }
+
     pub fn parse(text: &str) -> Self {
         let mut s = Self::default();
         for line in text.trim_start_matches('\u{feff}').lines() {
@@ -103,7 +152,7 @@ impl UiState {
                 "TransparencyLevel" => s.transparency = level(10, s.transparency),
                 "ShowHiddenRows" => s.show_hidden = b,
                 "ShowMaxValues" => s.show_max = b,
-                "UiSkin" => s.skin = n.map_or(s.skin, |n| n.clamp(0, 10) as usize),
+                "UiSkin" => s.skin = n.map_or(s.skin, |n| n.clamp(0, crate::theme::PALETTES.len() as i64 - 1) as usize),
                 "ShowFps" => s.show_fps = b,
                 "ShowFpsCompact" => s.show_fps_compact = b,
                 "ShowFpsPercentLows" => s.fps_lows = b,
@@ -139,6 +188,10 @@ impl UiState {
                 "FpsOverlayTemps" => s.overlay_temps = b,
                 "FpsOverlayLocked" => s.overlay_locked = b,
                 "FpsOverlayHotkey" => s.hotkey = b,
+                "SnapToEdges" => s.snap = b,
+                "CategoryOrder" => s.order = parse_order(v),
+                "ShowCpu" => s.show_cpu = !v.eq_ignore_ascii_case("false"),
+                "ShowGpu" => s.show_gpu = !v.eq_ignore_ascii_case("false"),
                 "DisabledStorage" => {
                     if let Some(name) = b64_decode(v).and_then(|d| String::from_utf8(d).ok()) {
                         s.disabled_storage.insert(crate::text::collapse_spaces(&name));
@@ -190,6 +243,10 @@ impl UiState {
             format!("FpsOverlayTemps={}", b(self.overlay_temps)),
             format!("FpsOverlayLocked={}", b(self.overlay_locked)),
             format!("FpsOverlayHotkey={}", b(self.hotkey)),
+            format!("SnapToEdges={}", b(self.snap)),
+            format!("CategoryOrder={}", self.order.join(",")),
+            format!("ShowCpu={}", b(self.show_cpu)),
+            format!("ShowGpu={}", b(self.show_gpu)),
         ];
         lines.extend(self.disabled_storage.iter().map(|n| format!("DisabledStorage={}", b64_encode(n.as_bytes()))));
         lines.extend(self.other.iter().map(|(k, v)| format!("{k}={v}")));

@@ -1,6 +1,7 @@
 //! Logique Argotherm indépendante de Windows (testable partout).
 pub mod alarm;
 pub mod corsair;
+pub mod fallback;
 pub mod fps;
 pub mod install;
 pub mod model;

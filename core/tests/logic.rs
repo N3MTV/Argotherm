@@ -247,3 +247,35 @@ fn fill_ratio_reads_used_over_total() {
     assert_eq!(fill_ratio("4,0 Go / 16,0 Go (25%)"), Some(0.25));
     assert_eq!(fill_ratio("—"), None);
 }
+
+#[test]
+fn windows_health_fills_missing_drive() {
+    use argotherm_core::fallback::*;
+    let health = parse_health("SAMSUNG HD103SJ ATA Device|0|2\r\nAutre disque|1|3\r\nPanne|0|5\r\nInconnu|5|0\r\n");
+    assert_eq!(health.len(), 3);
+    assert_eq!(health[0].1, "Bon");
+    assert_eq!(health[2].1, "Attention");
+    let drive: Vec<argotherm_core::model::Hardware> = serde_json::from_str(r#"[{"type":"Storage","name":"SAMSUNG HD103SJ","id":"/hdd/0","sensors":[]}]"#).unwrap();
+    let off = Default::default();
+    let opt = argotherm_core::rows::Options { motherboard: true, cooling: false, memory: false, storage: true, disabled_storage: &off };
+    let mut rows = argotherm_core::rows::build(&drive, &Default::default(), &Default::default(), None, &opt);
+    apply_health(&mut rows, &health);
+    assert_eq!(rows.iter().find(|r| r.key.ends_with(":health")).unwrap().text(), "Bon");
+
+    assert!(needs_temperature(&rows));
+    apply_temperature(&mut rows, 41.0);
+    assert!(!needs_temperature(&rows));
+    assert_eq!(rows.iter().find(|r| r.key == "CPU").unwrap().temperature(), Some(41.0));
+}
+
+#[test]
+fn categories_order_and_visibility() {
+    use argotherm_core::state::UiState;
+    let mut s = UiState::parse("CategoryOrder=RAM,CPU,RAM,xx\r\nShowGpu=False\r\nUiSkin=16\r\n");
+    assert_eq!(s.order, ["RAM", "CPU", "GPU", "CM", "REFR", "STORAGE"]);
+    assert_eq!(s.rank("STORAGE:extra_1"), 5);
+    assert!(!s.shows("GPU") && s.shows("STORAGE"));
+    assert_eq!(s.skin, 16);
+    s.snap = true;
+    assert_eq!(UiState::parse(&s.serialize()), s);
+}

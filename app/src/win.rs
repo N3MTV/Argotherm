@@ -24,13 +24,25 @@ pub fn with_flags(program: impl AsRef<std::ffi::OsStr>, priority: u32) -> Comman
     c
 }
 
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Edges {
+    pub left: bool,
+    pub right: bool,
+    pub top: bool,
+    pub bottom: bool,
+}
+
 #[cfg(windows)]
 mod imp {
     use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HWND, RECT};
     use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
     use windows_sys::Win32::System::Diagnostics::Debug::MessageBeep;
     use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND};
+    use super::Edges;
     use windows_sys::Win32::System::JobObjects::*;
+    use windows_sys::Win32::System::Performance::*;
+    use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
     use windows_sys::Win32::System::Registry::*;
     use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
     use windows_sys::Win32::System::Threading::*;
@@ -150,27 +162,130 @@ mod imp {
         }
     }
 
-    /// Une fenêtre « possédée » par une fenêtre invisible n'a pas de bouton dans la barre des tâches :
-    /// Argotherm ne reste accessible que par l'icône près de l'heure.
+    /// winit force `WS_EX_APPWINDOW` (bouton dans la barre des tâches) : on le remplace par le
+    /// style « fenêtre outil ». Argotherm ne reste accessible que par l'icône près de l'heure.
     unsafe fn hide_from_taskbar(h: HWND) {
-        static OWNER: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
         unsafe {
-            if GetWindowLongPtrW(h, GWLP_HWNDPARENT) != 0 {
+            let ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
+            let wanted = (ex & !(WS_EX_APPWINDOW as isize)) | WS_EX_TOOLWINDOW as isize;
+            if ex == wanted {
                 return;
             }
-            let owner = *OWNER.get_or_init(|| {
-                let class = wide("STATIC");
-                CreateWindowExW(WS_EX_TOOLWINDOW, class.as_ptr(), std::ptr::null(), WS_POPUP, 0, 0, 0, 0, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null()) as usize
-            });
             // Le bouton déjà affiché ne disparaît qu'après avoir masqué puis remontré la fenêtre.
             let visible = IsWindowVisible(h) != 0;
             if visible {
                 ShowWindow(h, SW_HIDE);
             }
-            SetWindowLongPtrW(h, GWLP_HWNDPARENT, owner as isize);
+            SetWindowLongPtrW(h, GWL_EXSTYLE, wanted);
             if visible {
                 ShowWindow(h, SW_SHOW);
             }
+        }
+    }
+
+    fn rects(h: HWND) -> Option<(RECT, RECT)> {
+        unsafe {
+            let mut r: RECT = std::mem::zeroed();
+            let mut info: MONITORINFO = std::mem::zeroed();
+            info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+            (GetWindowRect(h, &mut r) != 0 && GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut info) != 0)
+                .then_some((r, info.rcWork))
+        }
+    }
+
+    fn move_to(h: HWND, x: i32, y: i32) {
+        unsafe { SetWindowPos(h, std::ptr::null_mut(), x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) };
+    }
+
+    /// Un bouton de la souris est-il enfoncé (déplacement en cours) ?
+    pub fn mouse_down() -> bool {
+        unsafe { GetAsyncKeyState(VK_LBUTTON as i32) < 0 || GetAsyncKeyState(VK_RBUTTON as i32) < 0 }
+    }
+
+    /// Bords de l'écran contre lesquels la fenêtre est posée.
+    pub fn edges(title: &str) -> Edges {
+        let Some((r, w)) = find(title, true).and_then(rects) else { return Edges::default() };
+        Edges { left: r.left == w.left, right: r.right == w.right, top: r.top == w.top, bottom: r.bottom == w.bottom }
+    }
+
+    /// Repose la fenêtre contre ces bords (après un changement de taille).
+    pub fn stick(title: &str, e: Edges) {
+        let Some(h) = find(title, true) else { return };
+        let Some((r, w)) = rects(h) else { return };
+        let x = if e.right { w.right - (r.right - r.left) } else if e.left { w.left } else { r.left };
+        let y = if e.bottom { w.bottom - (r.bottom - r.top) } else if e.top { w.top } else { r.top };
+        if (x, y) != (r.left, r.top) {
+            move_to(h, x, y);
+        }
+    }
+
+    /// Aimante la fenêtre aux bords et aux coins si elle en est proche.
+    pub fn snap(title: &str) {
+        let Some(h) = find(title, true) else { return };
+        let Some((r, w)) = rects(h) else { return };
+        let near = (32 * unsafe { GetDpiForWindow(h) }.max(96) / 96) as i32;
+        stick(
+            title,
+            Edges {
+                left: (r.left - w.left).abs() <= near,
+                right: (w.right - r.right).abs() <= near,
+                top: (r.top - w.top).abs() <= near,
+                bottom: (w.bottom - r.bottom).abs() <= near,
+            },
+        );
+    }
+
+    /// Plus haute zone thermique ACPI, via les compteurs de performance (sans WMI).
+    pub struct ThermalZones {
+        query: PDH_HQUERY,
+        counter: PDH_HCOUNTER,
+    }
+
+    impl ThermalZones {
+        pub fn open() -> Option<Self> {
+            unsafe {
+                let mut query = std::mem::zeroed();
+                if PdhOpenQueryW(std::ptr::null(), 0, &mut query) != 0 {
+                    return None;
+                }
+                let mut counter = std::mem::zeroed();
+                let path = wide(r"\Thermal Zone Information(*)\Temperature");
+                if PdhAddEnglishCounterW(query, path.as_ptr(), 0, &mut counter) != 0 {
+                    PdhCloseQuery(query);
+                    return None;
+                }
+                Some(Self { query, counter })
+            }
+        }
+
+        pub fn read(&self) -> Option<f64> {
+            unsafe {
+                if PdhCollectQueryData(self.query) != 0 {
+                    return None;
+                }
+                let (mut bytes, mut count) = (0u32, 0u32);
+                PdhGetFormattedCounterArrayW(self.counter, PDH_FMT_DOUBLE, &mut bytes, &mut count, std::ptr::null_mut());
+                if bytes == 0 {
+                    return None;
+                }
+                // Tampon aligné sur 8 octets.
+                let mut buf = vec![0u64; (bytes as usize).div_ceil(8)];
+                let items = buf.as_mut_ptr().cast::<PDH_FMT_COUNTERVALUE_ITEM_W>();
+                if PdhGetFormattedCounterArrayW(self.counter, PDH_FMT_DOUBLE, &mut bytes, &mut count, items) != 0 {
+                    return None;
+                }
+                std::slice::from_raw_parts(items, count as usize)
+                    .iter()
+                    .map(|i| i.FmtValue.Anonymous.doubleValue - 273.15)
+                    .filter(|c| *c > 0.0 && *c < 110.0)
+                    .reduce(f64::max)
+            }
+        }
+    }
+
+    impl Drop for ThermalZones {
+        fn drop(&mut self) {
+            unsafe { PdhCloseQuery(self.query) };
         }
     }
 
@@ -279,6 +394,23 @@ mod imp {
     pub fn raise(_: &str) {}
     pub fn keep_on_screen(_: &str) {}
     pub fn style_window(_: &str, _: u8) {}
+    pub fn mouse_down() -> bool {
+        false
+    }
+    pub fn edges(_: &str) -> super::Edges {
+        super::Edges::default()
+    }
+    pub fn stick(_: &str, _: super::Edges) {}
+    pub fn snap(_: &str) {}
+    pub struct ThermalZones;
+    impl ThermalZones {
+        pub fn open() -> Option<Self> {
+            None
+        }
+        pub fn read(&self) -> Option<f64> {
+            None
+        }
+    }
     pub fn foreground_on_primary() -> bool {
         true
     }

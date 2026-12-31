@@ -1,8 +1,8 @@
 //! Page des réglages : onglets, retour aux valeurs toujours visible (bouton et Échap).
 use crate::ui::{App, FPS_COLORS};
-use crate::widgets::{bold, card, choice, rgb, switch};
+use crate::widgets::{bold, card, choice, glyph_button, rgb, switch, Dir, Glyph};
 use argotherm_core::state::{UiState, REFRESH_CHOICES};
-use argotherm_core::theme::{PALETTES, SKIN_NAMES};
+use argotherm_core::theme::{look, FIRST_DESIGN, PALETTES, SKIN_NAMES};
 use eframe::egui::{self, ViewportCommand as Cmd};
 
 const TABS: [&str; 5] = ["Général", "Affichage", "FPS", "Capteurs", "Aide"];
@@ -31,10 +31,10 @@ impl App {
         let before = self.state.clone();
         let tab = self.tab;
         egui::ScrollArea::vertical().id_salt(tab).auto_shrink([false, false]).show(ui, |ui| match tab {
-            0 => self.general(ui, rgb(p.text_ram), rgb(p.card)),
-            1 => self.display(ui, rgb(p.text_ram), rgb(p.card)),
-            2 => self.fps_tab(ui, rgb(p.text_ram), rgb(p.card)),
-            3 => self.sensor_tab(ui, rgb(p.text_ram), rgb(p.card)),
+            0 => self.general(ui, rgb(look(self.state.skin).accent), rgb(p.card)),
+            1 => self.display(ui, rgb(look(self.state.skin).accent), rgb(p.card)),
+            2 => self.fps_tab(ui, rgb(look(self.state.skin).accent), rgb(p.card)),
+            3 => self.sensor_tab(ui, rgb(look(self.state.skin).accent), rgb(p.card)),
             _ => self.help(ui, rgb(p.card)),
         });
         if self.state != before {
@@ -73,7 +73,9 @@ impl App {
         card(ui, fill, "VUE RÉDUITE", |ui| {
             choice(ui, &mut self.state.compact_bar, &[(false, "Classique"), (true, "Barre compacte")]);
             ui.add(egui::Slider::new(&mut self.state.bar_scale, 70..=160).step_by(5.0).suffix(" %").text("Taille"));
+            switch(ui, &mut self.state.snap, "Aimanter la fenêtre aux bords et coins", accent);
         });
+        card(ui, fill, "CATÉGORIES (VUE DÉVELOPPÉE)", |ui| self.categories(ui, accent));
         card(ui, fill, "VUE DÉVELOPPÉE", |ui| {
             ui.add(egui::Slider::new(&mut self.state.size_level, 1..=10).text("Hauteur maximale"));
             switch(ui, &mut self.state.history, "Courbes d'historique CPU / GPU", accent);
@@ -85,19 +87,62 @@ impl App {
         });
         card(ui, fill, "APPARENCE", |ui| {
             ui.add(egui::Slider::new(&mut self.state.transparency, 0..=10).text("Transparence"));
-            ui.horizontal_wrapped(|ui| {
-                for (i, name) in SKIN_NAMES.iter().enumerate() {
-                    let look = &PALETTES[i];
-                    let button = egui::Button::new(egui::RichText::new(*name).color(rgb(look.text)))
-                        .fill(rgb(look.background))
-                        .stroke((if self.state.skin == i { 2.0 } else { 1.0 }, if self.state.skin == i { accent } else { rgb(look.border) }))
-                        .min_size(egui::vec2(88.0, 28.0));
-                    if ui.add(button).clicked() {
-                        self.state.skin = i;
-                    }
+            ui.label(bold("Designs", 12.0));
+            self.skins(ui, FIRST_DESIGN..SKIN_NAMES.len(), accent);
+            ui.label(bold("Couleurs classiques", 12.0));
+            self.skins(ui, 0..FIRST_DESIGN, accent);
+        });
+    }
+
+    fn skins(&mut self, ui: &mut egui::Ui, range: std::ops::Range<usize>, accent: egui::Color32) {
+        ui.horizontal_wrapped(|ui| {
+            for i in range {
+                let (palette, style) = (&PALETTES[i], look(i));
+                let selected = self.state.skin == i;
+                let border = if selected { accent } else { rgb(style.card_border.unwrap_or(palette.border)) };
+                let button = egui::Button::new(egui::RichText::new(SKIN_NAMES[i]).color(rgb(palette.text)))
+                    .fill(rgb(palette.background))
+                    .stroke((if selected { 2.0 } else { 1.0 }, border))
+                    .corner_radius(f32::from(style.card_radius))
+                    .min_size(egui::vec2(92.0, 28.0));
+                if ui.add(button).clicked() {
+                    self.state.skin = i;
+                }
+            }
+        });
+    }
+
+    /// Choix et ordre des catégories de la vue développée.
+    fn categories(&mut self, ui: &mut egui::Ui, accent: egui::Color32) {
+        let color = ui.visuals().text_color();
+        let mut moved = None;
+        let count = self.state.order.len();
+        for (i, category) in self.state.order.clone().iter().enumerate() {
+            ui.horizontal(|ui| {
+                for (dir, to, tip, possible) in [(Dir::Up, i.wrapping_sub(1), "Monter", i > 0), (Dir::Down, i + 1, "Descendre", i + 1 < count)] {
+                    ui.add_enabled_ui(possible, |ui| {
+                        if glyph_button(ui, Glyph::Triangle(dir), egui::vec2(24.0, 24.0), color, false, tip) && possible {
+                            moved = Some((i, to));
+                        }
+                    });
+                }
+                let name = match category.as_str() {
+                    "CPU" => "Processeur",
+                    "GPU" => "Carte graphique",
+                    "CM" => "Carte mère",
+                    "REFR" => "Refroidissement",
+                    "RAM" => "Mémoire RAM",
+                    _ => "Stockage",
+                };
+                let mut on = self.state.shows(category);
+                if switch(ui, &mut on, name, accent) {
+                    self.state.set_shown(category, on);
                 }
             });
-        });
+        }
+        if let Some((from, to)) = moved {
+            self.state.order.swap(from, to);
+        }
     }
 
     fn fps_tab(&mut self, ui: &mut egui::Ui, accent: egui::Color32, fill: egui::Color32) {
@@ -147,12 +192,9 @@ impl App {
 
     fn sensor_tab(&mut self, ui: &mut egui::Ui, accent: egui::Color32, fill: egui::Color32) {
         let drives = self.shared.lock().map(|s| s.drives.clone()).unwrap_or_default();
-        card(ui, fill, "MATÉRIEL SURVEILLÉ", |ui| {
+        card(ui, fill, "DISQUES SURVEILLÉS", |ui| {
             let s = &mut self.state;
-            switch(ui, &mut s.motherboard, "Carte mère", accent);
-            switch(ui, &mut s.cooling, "Refroidissement", accent);
-            switch(ui, &mut s.memory, "Mémoire RAM", accent);
-            switch(ui, &mut s.storage, "Stockage", accent);
+            ui.label(egui::RichText::new("Les catégories se règlent dans l'onglet Affichage.").size(11.0));
             if drives.is_empty() {
                 ui.label(egui::RichText::new("Aucun disque détecté").size(11.0));
             }
@@ -183,7 +225,13 @@ impl App {
             if ui.add(wide("Actualiser les capteurs")).clicked() {
                 self.send_plan();
             }
-            if ui.add(wide("Copier les infos")).clicked() {
+            if ui.add(wide("Copier le diagnostic")).clicked() {
+                self.ask_diagnostic();
+            }
+            if let Some(state) = &self.diagnostic {
+                ui.label(egui::RichText::new(state).size(11.0));
+            }
+            if ui.add(wide("Copier les valeurs")).clicked() {
                 let lines: Vec<String> = self
                     .shared
                     .lock()

@@ -2,11 +2,11 @@
 use crate::fps_engine::Engine;
 use crate::overlay::{Config, Overlay};
 use crate::sensors::{self, Plan, Shared, Snapshot};
-use crate::widgets::{arrow_up, bold, glyph_button, rgb, sparkline, triangle, Dir, Glyph};
+use crate::widgets::{arrow_up, bold, brackets, glyph_button, gradient, rgb, ring, sparkline, triangle, Dir, Glyph};
 use argotherm_core::fps::{self, Stats};
 use argotherm_core::rows::{Row, Value};
 use argotherm_core::state::UiState;
-use argotherm_core::theme::{temp_level, Palette, PALETTES};
+use argotherm_core::theme::{look, temp_level, Gauge, Look, Palette, PALETTES};
 use argotherm_core::text::{fill_ratio, split_value};
 use eframe::egui::{self, Align2, Color32, FontFamily, FontId, RichText, ViewportCommand as Cmd};
 use std::collections::{BTreeSet, HashMap, VecDeque};
@@ -72,14 +72,22 @@ pub struct App {
     overlay: Option<Overlay>,
     start_hidden: bool,
     quit: Arc<AtomicBool>,
+    /// Numéro de la dernière demande de diagnostic et état affiché sous le bouton.
+    pub diagnose: u32,
+    pub diagnostic: Option<String>,
+    /// Déplacement en cours : aimanter au relâchement.
+    dragging: bool,
+    /// Bords à retrouver après un changement de taille.
+    anchor: crate::win::Edges,
     #[cfg(windows)]
     _tray: Option<tray_icon::TrayIcon>,
 }
 
-fn plan_of(s: &UiState, open: &BTreeSet<String>, menu: bool) -> Plan {
+fn plan_of(s: &UiState, open: &BTreeSet<String>, menu: bool, diagnose: u32) -> Plan {
     let fps_on = s.show_fps || s.show_fps_compact;
     Plan {
         interval: Duration::from_millis(s.refresh_ms),
+        diagnose,
         expanded: s.expanded && !menu,
         anti_lag: s.anti_lag,
         background: s.alerts || (fps_on && s.fps_detached && s.overlay_temps),
@@ -115,6 +123,7 @@ pub fn run(dir: PathBuf, settings: PathBuf, demo: Option<PathBuf>, start_hidden:
         .with_title(crate::tray::TITLE)
         .with_decorations(false)
         .with_resizable(false)
+        .with_taskbar(false)
         .with_transparent(true)
         .with_inner_size([188.0, 40.0])
         .with_position(pos.unwrap_or(egui::pos2(40.0, 40.0)));
@@ -131,7 +140,7 @@ pub fn run(dir: PathBuf, settings: PathBuf, demo: Option<PathBuf>, start_hidden:
             crate::widgets::install_fonts(&ctx);
             let shared: Shared = Arc::new(std::sync::Mutex::new(Snapshot::default()));
             let repaint = ctx.clone();
-            let plan = sensors::spawn(dir.clone(), demo, plan_of(&state, &open_groups, false), shared.clone(), move || repaint.request_repaint());
+            let plan = sensors::spawn(dir.clone(), demo, plan_of(&state, &open_groups, false, 0), shared.clone(), move || repaint.request_repaint());
             let quit = Arc::new(AtomicBool::new(false));
             let _tray = crate::tray::create(quit.clone(), move || ctx.request_repaint());
             let icons = icons!(cc.egui_ctx, "CPU" => "CPU", "GPU" => "GPU", "CM" => "CM", "REFR" => "REFR", "RAM" => "RAM", "NVME" => "NVMe", "SSD" => "SSD", "HDD" => "HDD");
@@ -159,6 +168,10 @@ pub fn run(dir: PathBuf, settings: PathBuf, demo: Option<PathBuf>, start_hidden:
                 overlay: None,
                 start_hidden,
                 quit,
+                diagnose: 0,
+                diagnostic: None,
+                dragging: false,
+                anchor: Default::default(),
                 #[cfg(windows)]
                 _tray,
             }))
@@ -182,7 +195,7 @@ impl App {
     }
 
     pub fn send_plan(&self) {
-        let _ = self.plan.send(plan_of(&self.state, &self.open_groups, self.menu));
+        let _ = self.plan.send(plan_of(&self.state, &self.open_groups, self.menu, self.diagnose));
     }
 
     /// Enregistre et transmet le nouveau plan de lecture.
@@ -193,6 +206,10 @@ impl App {
 
     pub fn palette(&self) -> &'static Palette {
         &PALETTES[self.state.skin.min(PALETTES.len() - 1)]
+    }
+
+    pub fn look(&self) -> Look {
+        look(self.state.skin)
     }
 
     pub fn apply_pin(&self, ctx: &egui::Context) {
@@ -213,7 +230,7 @@ impl App {
 
     /// Couleur du texte : blanc, sauf sur le thème clair (pas de gris, peu lisible sur certains écrans).
     fn ink(&self) -> Color32 {
-        if self.state.skin == 5 { rgb(self.palette().text) } else { Color32::WHITE }
+        if self.look().light { rgb(self.palette().text) } else { Color32::WHITE }
     }
 
     fn value_color(&self, r: &Row) -> Color32 {
@@ -227,17 +244,21 @@ impl App {
     }
 
     fn visible<'a>(&self, rows: &'a [Row]) -> Vec<&'a Row> {
-        rows.iter()
+        let mut out: Vec<&Row> = rows.iter()
+            .filter(|r| self.state.shows(r.group.split(':').next().unwrap_or_default()))
             .filter(|r| r.main || self.open_groups.contains(&r.group))
             .filter(|r| self.state.show_hidden || r.main || !(r.hidden_by_default || r.unavailable()))
             .filter(|r| self.state.show_hidden || r.value != Value::Rpm(Some(0.0)) || r.group == "GPU" || r.key.contains("CORSAIR"))
-            .collect()
+            .collect();
+        // Tri stable : l'ordre à l'intérieur d'une catégorie est conservé.
+        out.sort_by_key(|r| self.state.rank(&r.group));
+        out
     }
 
     fn fps_style(&self) -> (u32, f32) {
         let color = FPS_COLORS.iter().find(|c| c.0 == self.state.fps_color).map_or(0xffffff, |c| c.1);
         // Sur un thème clair, le blanc serait illisible.
-        let color = if color == 0xffffff && self.state.skin == 5 { self.palette().text } else { color };
+        let color = if color == 0xffffff && self.look().light { self.palette().text } else { color };
         (color, [13.0, 16.0, 20.0][usize::from(self.state.fps_size.min(2))])
     }
 
@@ -248,7 +269,9 @@ impl App {
 
     fn temps(&self, ui: &mut egui::Ui, rows: &[Row]) {
         let p = self.palette();
-        for key in ["CPU", "GPU"] {
+        let mut keys = ["CPU", "GPU"];
+        keys.sort_by_key(|k| self.state.rank(k));
+        for key in keys {
             let value = rows.iter().find(|r| r.key == key).and_then(Row::temperature);
             let s = self.scale;
             ui.spacing_mut().item_spacing.x = 4.0 * s;
@@ -375,9 +398,11 @@ impl App {
             for group in rows.chunk_by(|a, b| a.group == b.group) {
                 let children = snapshot.rows.iter().any(|r| !r.main && r.group == group[0].group);
                 let mut header = None;
+                let style = self.look();
                 let card = egui::Frame::new()
                     .fill(rgb(p.card))
-                    .corner_radius(8.0)
+                    .stroke(style.card_border.map_or(egui::Stroke::NONE, |c| egui::Stroke::new(1.0_f32, rgb(c))))
+                    .corner_radius(f32::from(style.card_radius))
                     .inner_margin(egui::Margin { left: 10, right: 12, top: 6, bottom: 6 })
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
@@ -394,7 +419,12 @@ impl App {
                 // Repère coloré à gauche : l'état se lit d'un coup d'œil.
                 let strip = egui::Rect::from_min_size(card.rect.left_top() + egui::vec2(0.0, 8.0), egui::vec2(3.0, card.rect.height() - 16.0));
                 let color = group.iter().find(|r| r.main).map_or(rgb(p.bar), |r| self.value_color(r));
-                ui.painter().rect_filled(strip, 1.5, color);
+                if style.strip {
+                    ui.painter().rect_filled(strip, 1.5, color);
+                }
+                if style.brackets {
+                    brackets(ui.painter(), card.rect, rgb(style.accent));
+                }
                 // Clic sur l'en-tête : détail. Clic droit sur la carte : actions.
                 let card = card.interact(egui::Sense::click());
                 let over_header = header.is_some_and(|h: egui::Response| card.hover_pos().is_some_and(|p| p.y <= h.rect.bottom()));
@@ -465,9 +495,16 @@ impl App {
                 }
                 ui.add_space(14.0);
                 let (slot, _) = ui.allocate_exact_size(egui::vec2(44.0, 42.0), egui::Sense::hover());
+                let style = self.look();
+                let p = self.palette();
+                let ringed = style.gauge == Gauge::Ring;
+                if ringed {
+                    ring(ui.painter(), slot.center(), 21.0, self.level(row).unwrap_or(0.0), self.value_color(row), rgb(p.bar));
+                }
                 if let Some(icon) = self.icons.get(row.cat) {
                     let size = icon.size_vec2();
-                    let size = size * (40.0 / size.x).min(36.0 / size.y);
+                    let (w, h) = if ringed { (27.0, 25.0) } else { (40.0, 36.0) };
+                    let size = size * (w / size.x).min(h / size.y);
                     egui::Image::new((icon.id(), size)).paint_at(ui, egui::Rect::from_center_size(slot.center(), size));
                 }
                 ui.add_space(24.0);
@@ -496,7 +533,14 @@ impl App {
                 } else if !unit.is_empty() {
                     x = self.put(ui, egui::pos2(rect.right(), top - 2.0), unit, 12.0, false, ink) - 4.0;
                 }
-                self.put(ui, egui::pos2(x, top), number, if number.len() > 9 { 14.0 } else { 21.0 }, true, self.value_color(row));
+                let size = if number.len() > 9 { 14.0 } else { 21.0 };
+                if self.look().glow {
+                    let halo = self.value_color(row).gamma_multiply(0.16);
+                    for (dx, dy) in [(-1.6, 0.0), (1.6, 0.0), (0.0, -1.6), (0.0, 1.6), (-1.1, -1.1), (1.1, 1.1), (-1.1, 1.1), (1.1, -1.1)] {
+                        self.put(ui, egui::pos2(x + dx, top + dy), number, size, true, halo);
+                    }
+                }
+                self.put(ui, egui::pos2(x, top), number, size, true, self.value_color(row));
                 let bottom = rect.bottom() + 1.0;
                 if let Some(max) = peak {
                     self.put(ui, egui::pos2(rect.right(), bottom - 1.0), "°C", 11.0, false, ink);
@@ -507,10 +551,45 @@ impl App {
                 }
             })
             .response;
+        self.header_gauge(ui, row);
         if let Some(h) = self.history.get(&row.key).filter(|h| self.state.history && h.len() > 1) {
             sparkline(ui, h.iter().copied(), h.len(), self.value_color(row));
         }
         response
+    }
+
+    /// Remplissage d'une jauge : température de 30 à 100 °C, ou part de mémoire utilisée.
+    fn level(&self, row: &Row) -> Option<f32> {
+        match row.temperature() {
+            Some(t) => Some(((t - 30.0) / 70.0).clamp(0.03, 1.0) as f32),
+            // Mémoire : « 15,1 Go (48%) » ; sinon « utilisé / total ».
+            None => {
+                let text = row.text();
+                let percent = split_value(&text).2.strip_suffix('%').and_then(|v| v.parse::<f32>().ok());
+                percent.map(|v| (v / 100.0).clamp(0.0, 1.0)).or_else(|| fill_ratio(&text))
+            }
+        }
+    }
+
+    /// Jauge sous l'en-tête des designs « trait » et « segments ».
+    fn header_gauge(&self, ui: &mut egui::Ui, row: &Row) {
+        let style = self.look();
+        if !matches!(style.gauge, Gauge::Line | Gauge::Segments) {
+            return;
+        }
+        let Some(ratio) = self.level(row) else { return };
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 4.0), egui::Sense::hover());
+        let (color, track) = (self.value_color(row), rgb(self.palette().bar));
+        if style.gauge == Gauge::Line {
+            ui.painter().rect_filled(rect, 2.0, track);
+            ui.painter().rect_filled(egui::Rect::from_min_size(rect.min, egui::vec2(rect.width() * ratio, rect.height())), 2.0, color);
+        } else {
+            let step = rect.width() / 32.0;
+            for i in 0..32 {
+                let part = egui::Rect::from_min_size(rect.min + egui::vec2(step * i as f32, 0.0), egui::vec2(step - 2.0, rect.height()));
+                ui.painter().rect_filled(part, 0.0, if (i as f32) < ratio * 32.0 { color } else { track });
+            }
+        }
     }
 
     /// Ligne de détail, alignée sous le nom du matériel.
@@ -550,6 +629,11 @@ impl App {
         if !row.key.ends_with(":health") {
             return None;
         }
+        match row.text().as_str() {
+            "Attention" => return Some(rgb(self.palette().temp[4])),
+            "Critique" => return Some(rgb(self.palette().temp[5])),
+            _ => {}
+        }
         let health: f64 = row.text().split_whitespace().next()?.parse().ok()?;
         let level = match health {
             h if h < 50.0 => 5,
@@ -557,6 +641,39 @@ impl App {
             _ => return None,
         };
         Some(rgb(self.palette().temp[level]))
+    }
+
+    pub fn ask_diagnostic(&mut self) {
+        self.diagnose += 1;
+        self.diagnostic = Some("Lecture de tous les capteurs...".into());
+        self.send_plan();
+    }
+
+    /// Le rapport est prêt : presse-papiers et fichier.
+    fn finish_diagnostic(&mut self, ctx: &egui::Context, snapshot: &Snapshot) {
+        let Some((id, sensors)) = &snapshot.report else { return };
+        if *id != self.diagnose || !self.diagnostic.as_deref().is_some_and(|d| d.ends_with("...")) {
+            return;
+        }
+        let system = crate::win::system();
+        let rows: Vec<String> = snapshot.rows.iter().map(|r| format!("{} | {} | {} : {}", r.label, r.hardware, r.name, r.text())).collect();
+        let journal = crate::log::dir().and_then(|d| std::fs::read_to_string(d.join("Argotherm.session.log")).ok()).unwrap_or_default();
+        let lines: Vec<&str> = journal.lines().collect();
+        let text = format!(
+            "=== Diagnostic Argotherm {} ===\r\nCPU : {}\r\nCarte mère : {}\r\nRAM : {:.1} Go\r\nÉtat capteurs : {}\r\nÉtat FPS : {}\r\n\r\n--- Réglages ---\r\n{}\r\n--- Valeurs affichées ---\r\n{}\r\n\r\n--- Capteurs bruts ---\r\n{sensors}\r\n--- Journal ---\r\n{}\r\n",
+            argotherm_core::VERSION,
+            system.cpu_name.unwrap_or_default(),
+            system.board_name.unwrap_or_default(),
+            system.ram_total as f64 / 1_073_741_824.0,
+            snapshot.status.as_deref().unwrap_or("OK"),
+            self.fps.as_ref().map_or_else(|| "désactivés".to_string(), Engine::status),
+            self.state.serialize(),
+            rows.join("\r\n"),
+            lines[lines.len().saturating_sub(80)..].join("\r\n"),
+        );
+        let saved = crate::log::dir().is_some_and(|d| std::fs::write(d.join("diagnostic.txt"), &text).is_ok());
+        ctx.copy_text(text);
+        self.diagnostic = Some(if saved { "Copié. Colle-le avec Ctrl+V (aussi dans diagnostic.txt).".into() } else { "Copié. Colle-le avec Ctrl+V.".into() });
     }
 
     fn record(&mut self, snapshot: &Snapshot) {
@@ -673,15 +790,17 @@ impl eframe::App for App {
         let shared = self.shared.clone();
         // Copie courte : le verrou n'est pas gardé pendant le dessin.
         let snapshot = match shared.lock() {
-            Ok(s) => Snapshot { rows: s.rows.clone(), drives: s.drives.clone(), status: s.status.clone(), seq: s.seq, alert: s.alert },
+            Ok(s) => Snapshot { rows: s.rows.clone(), drives: s.drives.clone(), status: s.status.clone(), seq: s.seq, alert: s.alert, report: s.report.clone() },
             Err(_) => return,
         };
         self.record(&snapshot);
+        self.finish_diagnostic(ctx, &snapshot);
 
         let p = self.palette();
-        let mut visuals = if self.state.skin == 5 { egui::Visuals::light() } else { egui::Visuals::dark() };
+        let style = self.look();
+        let mut visuals = if style.light { egui::Visuals::light() } else { egui::Visuals::dark() };
         visuals.override_text_color = Some(self.ink());
-        visuals.selection.bg_fill = rgb(p.text_ram).gamma_multiply(0.45);
+        visuals.selection.bg_fill = rgb(style.accent).gamma_multiply(0.45);
         visuals.selection.stroke.color = rgb(p.text);
         visuals.widgets.inactive.bg_fill = rgb(p.bar);
         visuals.widgets.inactive.weak_bg_fill = rgb(p.bar);
@@ -696,19 +815,27 @@ impl eframe::App for App {
         let margin = if reduced { egui::Margin::symmetric((8.0 * self.scale) as i8, (3.0 * self.scale) as i8) } else { egui::Margin { left: 8, right: 8, top: 4, bottom: 8 } };
         let border = if snapshot.alert { rgb(p.temp[5]) } else { rgb(p.border) };
         let frame = egui::Frame::new()
-            .fill(rgb(p.background))
+            .fill(if style.gradient.is_some() { Color32::TRANSPARENT } else { rgb(p.background) })
             .stroke((if snapshot.alert { 2.0 } else { 1.0 }, border))
-            .corner_radius(8.0)
+            .corner_radius(f32::from(style.window_radius))
             .inner_margin(margin);
         let tall = 260.0 + 55.0 * f32::from(self.state.size_level - 1);
         let mut size = self.size;
         egui::CentralPanel::default().frame(frame).show(ctx, |ui| {
+            if let Some(bottom) = style.gradient {
+                let radius = f32::from(style.window_radius);
+                ui.painter().with_clip_rect(ctx.screen_rect()).add(gradient(ctx.screen_rect().shrink(0.5), radius, rgb(p.background), rgb(bottom)));
+                // Le contour passe par-dessus le dégradé.
+                ui.painter().with_clip_rect(ctx.screen_rect()).rect_stroke(ctx.screen_rect(), radius, (if snapshot.alert { 2.0 } else { 1.0 }, border), egui::StrokeKind::Inside);
+            }
             if p.mono {
                 ui.style_mut().override_font_id = Some(egui::FontId::monospace(12.0));
             }
             // Le fond sert à déplacer la fenêtre ; double-clic pour réduire ou développer.
-            let background = ui.interact(ui.max_rect(), ui.id().with("move"), egui::Sense::click_and_drag());
+            let background = ui.interact(ctx.screen_rect(), ui.id().with("move"), egui::Sense::click_and_drag());
             if background.drag_started() {
+                self.dragging = true;
+                self.anchor = Default::default();
                 ctx.send_viewport_cmd(Cmd::StartDrag);
             }
             if background.double_clicked() && !self.menu {
@@ -740,6 +867,9 @@ impl eframe::App for App {
             }
         });
         if (size - self.size).abs().max_elem() > 0.5 {
+            if self.state.snap && self.settle == 0 {
+                self.anchor = crate::win::edges(crate::tray::TITLE);
+            }
             self.size = size;
             ctx.send_viewport_cmd(Cmd::InnerSize(size));
             self.settle = 3;
@@ -750,8 +880,21 @@ impl eframe::App for App {
             self.settle -= 1;
             if self.settle == 0 {
                 crate::win::keep_on_screen(crate::tray::TITLE);
+                if self.state.snap {
+                    crate::win::stick(crate::tray::TITLE, self.anchor);
+                }
             } else {
                 ctx.request_repaint();
+            }
+        }
+        if self.dragging {
+            if crate::win::mouse_down() {
+                ctx.request_repaint_after(Duration::from_millis(50));
+            } else {
+                self.dragging = false;
+                if self.state.snap {
+                    crate::win::snap(crate::tray::TITLE);
+                }
             }
         }
     }

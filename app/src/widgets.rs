@@ -154,3 +154,68 @@ pub fn glyph_button(ui: &mut egui::Ui, glyph: Glyph, size: egui::Vec2, color: Co
     }
     response.on_hover_text(tip).clicked()
 }
+
+/// Contour d'un rectangle arrondi, dans le sens horaire.
+fn outline(r: egui::Rect, radius: f32) -> Vec<egui::Pos2> {
+    let radius = radius.min(r.width() / 2.0).min(r.height() / 2.0);
+    let corners = [
+        (r.left() + radius, r.top() + radius, 2.0),
+        (r.right() - radius, r.top() + radius, 3.0),
+        (r.right() - radius, r.bottom() - radius, 0.0),
+        (r.left() + radius, r.bottom() - radius, 1.0),
+    ];
+    let mut points = Vec::with_capacity(36);
+    for (x, y, quarter) in corners {
+        for i in 0..=8 {
+            let a = (quarter + i as f32 / 8.0) * std::f32::consts::FRAC_PI_2;
+            points.push(egui::pos2(x + radius * a.cos(), y + radius * a.sin()));
+        }
+    }
+    points
+}
+
+/// Fond arrondi en dégradé vertical.
+pub fn gradient(r: egui::Rect, radius: f32, top: Color32, bottom: Color32) -> egui::Shape {
+    let color = |y: f32| {
+        let t = ((y - r.top()) / r.height().max(1.0)).clamp(0.0, 1.0);
+        let mix = |a: u8, b: u8| (f32::from(a) + (f32::from(b) - f32::from(a)) * t).round() as u8;
+        Color32::from_rgb(mix(top.r(), bottom.r()), mix(top.g(), bottom.g()), mix(top.b(), bottom.b()))
+    };
+    let points = outline(r, radius);
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(r.center(), color(r.center().y));
+    for p in &points {
+        mesh.colored_vertex(*p, color(p.y));
+    }
+    let n = points.len() as u32;
+    for i in 0..n {
+        mesh.add_triangle(0, 1 + i, 1 + (i + 1) % n);
+    }
+    egui::Shape::mesh(mesh)
+}
+
+/// Anneau de jauge ouvert en bas (270°).
+pub fn ring(painter: &egui::Painter, c: egui::Pos2, radius: f32, ratio: f32, color: Color32, track: Color32) {
+    let arc = |to: f32| -> Vec<egui::Pos2> {
+        let steps = (48.0 * to).ceil().max(1.0) as usize;
+        (0..=steps)
+            .map(|i| {
+                let a = (135.0 + 270.0 * to * i as f32 / steps as f32).to_radians();
+                c + radius * egui::vec2(a.cos(), a.sin())
+            })
+            .collect()
+    };
+    painter.add(egui::Shape::line(arc(1.0), egui::Stroke::new(3.0_f32, track)));
+    if ratio > 0.0 {
+        painter.add(egui::Shape::line(arc(ratio), egui::Stroke::new(3.0_f32, color)));
+    }
+}
+
+/// Équerres lumineuses aux quatre coins.
+pub fn brackets(painter: &egui::Painter, r: egui::Rect, color: Color32) {
+    let s = egui::Stroke::new(1.6_f32, color);
+    for (corner, dx, dy) in [(r.left_top(), 1.0, 1.0), (r.right_top(), -1.0, 1.0), (r.left_bottom(), 1.0, -1.0), (r.right_bottom(), -1.0, -1.0)] {
+        painter.line_segment([corner, corner + egui::vec2(10.0 * dx, 0.0)], s);
+        painter.line_segment([corner, corner + egui::vec2(0.0, 10.0 * dy)], s);
+    }
+}

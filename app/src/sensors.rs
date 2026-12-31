@@ -1,6 +1,7 @@
 //! Thread capteurs : interroge le pont, construit les lignes, publie un instantané.
 use argotherm_core::alarm::Alarm;
 use argotherm_core::corsair::Reading;
+use argotherm_core::fallback;
 use argotherm_core::model::Hardware;
 use argotherm_core::rows::{self, Options, Row};
 use argotherm_core::rules::Rules;
@@ -30,6 +31,8 @@ pub struct Plan {
     /// Stockage affiché : suit la fréquence du menu, sinon 8 s.
     pub storage_visible: bool,
     pub disabled_storage: HashSet<String>,
+    /// Augmente à chaque demande de diagnostic : lecture complète puis rapport.
+    pub diagnose: u32,
 }
 
 #[derive(Default)]
@@ -41,9 +44,39 @@ pub struct Snapshot {
     /// Numéro du relevé, pour l'historique.
     pub seq: u64,
     pub alert: bool,
+    /// (numéro de la demande, capteurs bruts)
+    pub report: Option<(u32, String)>,
 }
 
 pub type Shared = Arc<Mutex<Snapshot>>;
+
+/// Santé des disques selon Windows. Lent (PowerShell) : hors du thread capteurs.
+fn windows_health() -> fallback::Health {
+    let output = crate::win::with_flags("powershell.exe", crate::win::IDLE)
+        .args(["-NoProfile", "-NonInteractive", "-Command", fallback::HEALTH_SCRIPT])
+        .stdin(Stdio::null())
+        .output();
+    match output {
+        Ok(o) => fallback::parse_health(&String::from_utf8_lossy(&o.stdout)),
+        Err(e) => {
+            crate::log::write(&format!("Santé Windows des disques : {e}"));
+            Vec::new()
+        }
+    }
+}
+
+fn describe(hardware: &[Hardware], health: &fallback::Health, acpi: Option<f64>) -> String {
+    let mut out = String::new();
+    for h in hardware {
+        out += &format!("[{}] {} ({})\r\n", h.kind, h.name, h.id);
+        for s in &h.sensors {
+            let value = s.value.map_or_else(|| "—".to_string(), |v| format!("{v:.2}"));
+            out += &format!("    {} | {} = {value}\r\n", s.kind, s.name);
+        }
+    }
+    out += &format!("Santé Windows : {health:?}\r\nZone ACPI : {acpi:?}\r\n");
+    out
+}
 
 struct Bridge {
     child: Child,
@@ -101,6 +134,11 @@ pub fn spawn(dir: PathBuf, demo: Option<PathBuf>, plan: Plan, shared: Shared, re
         // USB Corsair : au plus une lecture toutes les 4 s.
         let mut corsair_cache: Option<(Instant, Option<Reading>)> = None;
         let mut seq = 0;
+        let mut zones: Option<Option<crate::win::ThermalZones>> = None;
+        let mut health = fallback::Health::new();
+        let mut health_job: Option<mpsc::Receiver<fallback::Health>> = None;
+        let mut health_at: Option<Instant> = None;
+        let mut diagnosed = 0;
         loop {
             let started = Instant::now();
             let hidden = crate::win::window_hidden(crate::tray::TITLE);
@@ -110,7 +148,8 @@ pub fn spawn(dir: PathBuf, demo: Option<PathBuf>, plan: Plan, shared: Shared, re
                 crate::win::raise(crate::tray::TITLE);
             }
             // Rien d'affiché : aucun accès matériel.
-            if hidden && !plan.background {
+            let diagnose = plan.diagnose != diagnosed;
+            if hidden && !plan.background && !diagnose {
                 match rx.recv_timeout(Duration::from_millis(500)) {
                     Ok(p) => plan = p,
                     Err(RecvTimeoutError::Disconnected) => break,
@@ -121,7 +160,10 @@ pub fn spawn(dir: PathBuf, demo: Option<PathBuf>, plan: Plan, shared: Shared, re
             let detail = plan.expanded && !hidden;
             let slow = slow_at.is_none_or(|t| started.duration_since(t) >= Duration::from_secs(8));
             let mut families = vec!["cpu", "gpu"];
-            if detail {
+            if diagnose {
+                slow_at = Some(started);
+                families.extend(["board", "controller", "memory", "storage"]);
+            } else if detail {
                 if plan.motherboard || plan.cooling {
                     families.push("board");
                 }
@@ -189,7 +231,38 @@ pub fn spawn(dir: PathBuf, demo: Option<PathBuf>, plan: Plan, shared: Shared, re
             // En cas de panne, aucune ancienne valeur n'est conservée à l'écran.
             let hardware: Vec<Hardware> = hardware.unwrap_or_default();
             let options = Options { motherboard: plan.motherboard, cooling: plan.cooling, memory: plan.memory, storage: plan.storage, disabled_storage: &plan.disabled_storage };
-            let rows = rows::build(&hardware, &rules, &system_names, corsair, &options);
+            let mut rows = rows::build(&hardware, &rules, &system_names, corsair, &options);
+
+            // Secours : zone ACPI si une température principale manque.
+            let mut acpi = None;
+            if fallback::needs_temperature(&rows) || diagnose {
+                acpi = zones.get_or_insert_with(crate::win::ThermalZones::open).as_ref().and_then(|z| z.read());
+                if let Some(t) = acpi {
+                    fallback::apply_temperature(&mut rows, t);
+                }
+            }
+            // Secours : santé Windows si un disque n'en donne pas, au plus toutes les 30 min.
+            if let Some(Ok(h)) = health_job.as_ref().map(|j| j.try_recv()) {
+                health = h;
+                health_job = None;
+            }
+            let missing = rows.iter().any(|r| r.key.ends_with(":health") && r.unavailable());
+            if (missing || diagnose) && health_job.is_none() && health_at.is_none_or(|t| t.elapsed() >= Duration::from_secs(1800)) {
+                health_at = Some(started);
+                let (send, receive) = mpsc::channel();
+                std::thread::spawn(move || send.send(windows_health()));
+                health_job = Some(receive);
+            }
+            // Pour le diagnostic, on attend la réponse (10 s au plus).
+            if diagnose {
+                if let Some(Ok(h)) = health_job.as_ref().map(|j| j.recv_timeout(Duration::from_secs(10))) {
+                    health = h;
+                    health_job = None;
+                }
+            }
+            fallback::apply_health(&mut rows, &health);
+            let report = diagnose.then(|| (plan.diagnose, describe(&hardware, &health, acpi)));
+            diagnosed = plan.diagnose;
             let temp = |key: &str| rows.iter().find(|r| r.key == key).and_then(|r| r.temperature());
             let limits = plan.alerts.map_or_else(Vec::new, |(cpu, gpu)| vec![(temp("CPU"), cpu), (temp("GPU"), gpu)]);
             if alarm.update(&limits) && plan.alert_sound {
@@ -204,6 +277,9 @@ pub fn spawn(dir: PathBuf, demo: Option<PathBuf>, plan: Plan, shared: Shared, re
                     s.drives = hardware.iter().filter(|h| h.kind == "Storage").map(|h| argotherm_core::text::collapse_spaces(&h.name)).collect();
                 }
                 s.status = status;
+                if report.is_some() {
+                    s.report = report;
+                }
             }
             repaint();
 
