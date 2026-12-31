@@ -7,7 +7,7 @@ use argotherm_core::fps::{self, Stats};
 use argotherm_core::rows::{Row, Value};
 use argotherm_core::state::UiState;
 use argotherm_core::theme::{temp_level, Palette, PALETTES};
-use argotherm_core::text::split_value;
+use argotherm_core::text::{fill_ratio, split_value};
 use eframe::egui::{self, Align2, Color32, FontFamily, FontId, RichText, ViewportCommand as Cmd};
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::path::PathBuf;
@@ -286,6 +286,7 @@ impl App {
     /// Barre compacte : tout sur une ligne, la fenêtre prend exactement sa largeur.
     fn compact_bar(&mut self, ui: &mut egui::Ui, rows: &[Row], stats: Stats) -> egui::Vec2 {
         ui.horizontal(|ui| {
+            ui.set_min_height(26.0 * self.scale);
             self.temps(ui, rows);
             if self.state.show_fps_compact && !self.state.fps_detached {
                 self.fps_label(ui, stats);
@@ -319,6 +320,7 @@ impl App {
                 self.close_button(ui);
             });
             ui.horizontal(|ui| {
+                ui.set_min_height(26.0 * self.scale);
                 self.temps(ui, rows);
                 if self.icon_button(ui, Glyph::Triangle(Dir::Down), "Développer", false) {
                     self.set_expanded(true);
@@ -336,9 +338,9 @@ impl App {
     fn expanded(&mut self, ui: &mut egui::Ui, snapshot: &Snapshot, stats: Stats, max_height: f32) {
         let p = self.palette();
         ui.horizontal(|ui| {
-            ui.set_min_height(28.0);
-            ui.add_space(4.0);
-            ui.label(bold("Argotherm", 15.0));
+            ui.set_min_height(26.0);
+            ui.add_space(7.0);
+            ui.label(bold("Argotherm", 16.0));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 self.close_button(ui);
                 if self.icon_button(ui, Glyph::Menu, "Réglages", false) {
@@ -347,7 +349,9 @@ impl App {
                 self.pin_button(ui);
             });
         });
+        ui.add_space(2.0);
         let mut toggled = None;
+        let mut reset_peaks: Vec<String> = Vec::new();
         egui::ScrollArea::vertical().max_height(max_height).min_scrolled_height(max_height).auto_shrink([false, true]).show(ui, |ui| {
             if let Some(status) = &snapshot.status {
                 ui.label(RichText::new(status).color(rgb(p.temp[4])));
@@ -391,11 +395,31 @@ impl App {
                 let strip = egui::Rect::from_min_size(card.rect.left_top() + egui::vec2(0.0, 8.0), egui::vec2(3.0, card.rect.height() - 16.0));
                 let color = group.iter().find(|r| r.main).map_or(rgb(p.bar), |r| self.value_color(r));
                 ui.painter().rect_filled(strip, 1.5, color);
-                if children && header.is_some_and(|h: egui::Response| h.interact(egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).clicked()) {
-                    toggled = Some(group[0].group.clone());
+                // Clic sur l'en-tête : détail. Clic droit sur la carte : actions.
+                let card = card.interact(egui::Sense::click());
+                let over_header = header.is_some_and(|h: egui::Response| card.hover_pos().is_some_and(|p| p.y <= h.rect.bottom()));
+                if children && over_header {
+                    if card.clicked() {
+                        toggled = Some(group[0].group.clone());
+                    }
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                 }
+                card.context_menu(|ui| {
+                    if ui.button("Remettre ses pics à zéro").clicked() {
+                        reset_peaks.extend(snapshot.rows.iter().filter(|r| r.group == group[0].group).map(|r| r.key.clone()));
+                        ui.close();
+                    }
+                    if ui.button("Copier ces valeurs").clicked() {
+                        let lines: Vec<String> = group.iter().map(|r| format!("{} : {}", r.name.replace('\n', " "), r.text())).collect();
+                        ui.ctx().copy_text(format!("{}\r\n{}", group[0].hardware, lines.join("\r\n")));
+                        ui.close();
+                    }
+                });
             }
         });
+        for key in reset_peaks {
+            self.maxima.remove(&key);
+        }
         if let Some(group) = toggled {
             if !self.open_groups.remove(&group) {
                 self.open_groups.insert(group);
@@ -493,24 +517,46 @@ impl App {
     fn detail_row(&self, ui: &mut egui::Ui, row: &Row) {
         let p = self.palette();
         let ink = self.ink();
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 22.0), egui::Sense::hover());
+        let value = row.text();
+        // Jauge sous l'espace disque et la mémoire vidéo.
+        let fill = fill_ratio(&value);
+        let height = if fill.is_some() { 27.0 } else { 22.0 };
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), height), egui::Sense::hover());
         let indent = rect.left() + 94.0;
         ui.painter().hline(indent..=rect.right(), rect.top(), (1.0_f32, rgb(p.border)));
-        let value = row.text();
         let (number, unit, sub) = split_value(&value);
-        let bottom = rect.bottom() - 2.0;
+        let bottom = rect.bottom() - if fill.is_some() { 7.0 } else { 2.0 };
+        if let Some(ratio) = fill {
+            let bar = egui::Rect::from_min_max(egui::pos2(indent, rect.bottom() - 5.0), egui::pos2(rect.right(), rect.bottom() - 2.0));
+            ui.painter().rect_filled(bar, 1.5, rgb(p.bar));
+            let color = if ratio >= 0.9 { rgb(p.temp[5]) } else if ratio >= 0.8 { rgb(p.temp[4]) } else { rgb(p.temp[1]) };
+            ui.painter().rect_filled(egui::Rect::from_min_size(bar.min, egui::vec2(bar.width() * ratio, bar.height())), 1.5, color);
+        }
         let mut x = rect.right();
         if !unit.is_empty() {
             self.put(ui, egui::pos2(x, bottom - 0.5), unit, 11.5, false, ink);
             x -= 40.0;
         }
         let number = if sub.is_empty() { number.to_string() } else { format!("{number} ({sub})") };
-        let left = self.put(ui, egui::pos2(x, bottom), &number, 13.5, true, self.value_color(row));
+        let left = self.put(ui, egui::pos2(x, bottom), &number, 13.5, true, self.health_color(row).unwrap_or_else(|| self.value_color(row)));
         if let Some(max) = self.peak(row) {
             let left = self.put(ui, egui::pos2(left - 12.0, bottom), &format!("{max:.0}°"), 12.0, false, ink);
             arrow_up(ui.painter(), egui::pos2(left - 6.0, bottom - 8.0), 9.0, ink);
         }
         ui.painter().text(egui::pos2(indent, bottom), Align2::LEFT_BOTTOM, row.name.replace('\n', " "), self.font(12.5, false), ink);
+    }
+
+    fn health_color(&self, row: &Row) -> Option<Color32> {
+        if !row.key.ends_with(":health") {
+            return None;
+        }
+        let health: f64 = row.text().split_whitespace().next()?.parse().ok()?;
+        let level = match health {
+            h if h < 50.0 => 5,
+            h if h < 80.0 => 4,
+            _ => return None,
+        };
+        Some(rgb(self.palette().temp[level]))
     }
 
     fn record(&mut self, snapshot: &Snapshot) {
@@ -647,7 +693,7 @@ impl eframe::App for App {
 
         let reduced = !self.menu && !self.state.expanded;
         self.scale = if reduced { f32::from(self.state.bar_scale) / 100.0 } else { 1.0 };
-        let margin = if reduced { egui::Margin::symmetric((8.0 * self.scale) as i8, (3.0 * self.scale) as i8) } else { egui::Margin::same(8) };
+        let margin = if reduced { egui::Margin::symmetric((8.0 * self.scale) as i8, (3.0 * self.scale) as i8) } else { egui::Margin { left: 8, right: 8, top: 4, bottom: 8 } };
         let border = if snapshot.alert { rgb(p.temp[5]) } else { rgb(p.border) };
         let frame = egui::Frame::new()
             .fill(rgb(p.background))
@@ -677,7 +723,7 @@ impl eframe::App for App {
                 let content = ui
                     .allocate_ui(room, |ui| ui.vertical(|ui| self.expanded(ui, &snapshot, stats, tall - 70.0)).response.rect.height())
                     .inner;
-                size = egui::vec2(430.0, (content + 20.0).ceil());
+                size = egui::vec2(430.0, (content + margin.sum().y + 4.0).ceil());
             } else {
                 ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
                 let spacing = ui.spacing_mut();
@@ -689,7 +735,8 @@ impl eframe::App for App {
                 } else {
                     self.classic(ui, &snapshot.rows, stats)
                 };
-                size = (content + margin.sum() + egui::Vec2::splat(4.0)).ceil();
+                // Deux fois l'épaisseur du contour : pas un pixel de trop en bas ni à droite.
+                size = (content + margin.sum() + egui::Vec2::splat(if snapshot.alert { 4.0 } else { 2.0 })).ceil();
             }
         });
         if (size - self.size).abs().max_elem() > 0.5 {

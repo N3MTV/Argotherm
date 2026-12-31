@@ -239,3 +239,11 @@ fn values_are_split_for_display() {
     assert_eq!(split_value("465 Go / 466 Go"), ("465 Go / 466 Go", "", ""));
     assert_eq!(split_value("—"), ("—", "", ""));
 }
+
+#[test]
+fn fill_ratio_reads_used_over_total() {
+    use argotherm_core::text::fill_ratio;
+    assert_eq!(fill_ratio("233 Go / 466 Go"), Some(0.5));
+    assert_eq!(fill_ratio("4,0 Go / 16,0 Go (25%)"), Some(0.25));
+    assert_eq!(fill_ratio("—"), None);
+}

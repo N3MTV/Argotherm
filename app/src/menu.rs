@@ -218,6 +218,7 @@ impl App {
         card(ui, fill, "RACCOURCIS", |ui| {
             ui.label("Glisser le fond : déplacer la fenêtre");
             ui.label("Double-clic sur le fond : réduire / développer");
+            ui.label("Clic droit sur une carte : pics à zéro, copier");
             ui.label("Échap : revenir aux valeurs");
         });
         ui.label(format!("Argotherm V{}", argotherm_core::VERSION));

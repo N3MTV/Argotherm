@@ -289,6 +289,7 @@ fn build_storage(rows: &mut Vec<Row>, hw: &[Hardware], rules: &Rules, disabled: 
             _ => "—".into(),
         };
         add("Utilisation", space, "space", 2);
-        add("Lecture\nÉcriture", format!("{}\n{}", rate_text(d.read), rate_text(d.write)), "rw", 3);
+        add("Lecture", rate_text(d.read), "read", 3);
+        add("Écriture", rate_text(d.write), "write", 4);
     }
 }

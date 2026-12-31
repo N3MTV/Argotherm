@@ -133,3 +133,11 @@ pub fn split_value(text: &str) -> (&str, &str, &str) {
         _ => (main, "", sub),
     }
 }
+
+/// Part occupée d'un texte « 465 Go / 466 Go » (virgule décimale acceptée), entre 0 et 1.
+pub fn fill_ratio(text: &str) -> Option<f32> {
+    let (used, total) = text.split_once(" / ")?;
+    let number = |s: &str| s.split_whitespace().next()?.replace(',', ".").parse::<f32>().ok();
+    let (used, total) = (number(used)?, number(total)?);
+    (total > 0.0).then(|| (used / total).clamp(0.0, 1.0))
+}
