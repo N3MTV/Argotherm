@@ -279,3 +279,12 @@ fn categories_order_and_visibility() {
     s.snap = true;
     assert_eq!(UiState::parse(&s.serialize()), s);
 }
+
+#[test]
+fn temperature_colours_follow_v2_scale() {
+    use argotherm_core::theme::temp_level;
+    let levels = |cat, values: &[f64]| values.iter().map(|v| temp_level(Some(*v), cat)).collect::<Vec<_>>();
+    assert_eq!(levels("CPU", &[39.0, 40.0, 59.0, 60.0, 70.0, 71.0, 80.0, 81.0]), [1, 2, 2, 3, 3, 4, 4, 5]);
+    assert_eq!(levels("GPU", &[35.0, 36.0, 59.0, 60.0, 69.0, 70.0, 79.0, 80.0]), [1, 2, 2, 3, 3, 4, 4, 5]);
+    assert_eq!(temp_level(Some(70.6), "CPU"), 4);
+}
