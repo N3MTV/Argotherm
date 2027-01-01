@@ -43,7 +43,8 @@ pub struct Snapshot {
     pub status: Option<String>,
     /// Numéro du relevé, pour l'historique.
     pub seq: u64,
-    pub alert: bool,
+    /// (processeur, carte graphique) au-dessus de leur seuil.
+    pub alert: (bool, bool),
     /// (numéro de la demande, capteurs bruts)
     pub report: Option<(u32, String)>,
 }
@@ -130,7 +131,7 @@ pub fn spawn(dir: PathBuf, demo: Option<PathBuf>, plan: Plan, shared: Shared, re
         let mut raised_at = Instant::now();
         let mut system_names = crate::win::system();
         let mut dump = std::env::args().any(|a| a == "--debug");
-        let mut alarm = Alarm::default();
+        let mut alarms = (Alarm::default(), Alarm::default());
         // USB Corsair : au plus une lecture toutes les 4 s.
         let mut corsair_last: Option<(Instant, Reading)> = None;
         let mut corsair_tried: Option<Instant> = None;
@@ -280,14 +281,16 @@ pub fn spawn(dir: PathBuf, demo: Option<PathBuf>, plan: Plan, shared: Shared, re
             let report = diagnose.then(|| (plan.diagnose, describe(&hardware, &health, acpi)));
             diagnosed = plan.diagnose;
             let temp = |key: &str| rows.iter().find(|r| r.key == key).and_then(|r| r.temperature());
-            let limits = plan.alerts.map_or_else(Vec::new, |(cpu, gpu)| vec![(temp("CPU"), cpu), (temp("GPU"), gpu)]);
-            if alarm.update(&limits) && plan.alert_sound {
+            let limit = |key: &str, pick: fn((f64, f64)) -> f64| plan.alerts.map_or_else(Vec::new, |a| vec![(temp(key), pick(a))]);
+            // Les deux sont mises à jour, même si la première vient de se déclencher.
+            let fired = alarms.0.update(&limit("CPU", |a| a.0)) | alarms.1.update(&limit("GPU", |a| a.1));
+            if fired && plan.alert_sound {
                 crate::win::beep();
             }
             seq += 1;
             if let Ok(mut s) = shared.lock() {
                 s.seq = seq;
-                s.alert = alarm.active();
+                s.alert = (alarms.0.active(), alarms.1.active());
                 s.rows = rows;
                 if !hardware.is_empty() {
                     s.drives = hardware.iter().filter(|h| h.kind == "Storage").map(|h| argotherm_core::text::collapse_spaces(&h.name)).collect();

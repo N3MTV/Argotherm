@@ -33,6 +33,8 @@ pub struct UiState {
     pub bar_scale: u16,
     pub history: bool,
     pub alerts: bool,
+    /// Effet sur la valeur qui chauffe : 0 halo, 1 pastille, 2 trait, 3 point, 4 respiration.
+    pub alert_style: u8,
     pub alert_sound: bool,
     pub alert_cpu: u8,
     pub alert_gpu: u8,
@@ -77,7 +79,7 @@ impl Default for UiState {
             fps_size: 1, fps_color: "Blanc".into(), fps_detached: false, fps_transparency: 0,
             fps_pos: None, compact_bar: false, size_level: 8, refresh_ms: 500, minimize_to_tray: false,
             motherboard: true, cooling: true, memory: true, storage: true,
-            anti_lag: true, bar_scale: 85, classic_scale: 110, history: false, alerts: false, alert_sound: true, alert_cpu: 85, alert_gpu: 83,
+            anti_lag: true, bar_scale: 85, classic_scale: 110, history: false, alerts: true, alert_style: 4, alert_sound: false, alert_cpu: 81, alert_gpu: 80,
             overlay_temps: false, overlay_locked: false, hotkey: false,
             snap: false, order: parse_order(""), show_cpu: true, show_gpu: true,
             disabled_storage: BTreeSet::new(), other: BTreeMap::new(),
@@ -183,8 +185,11 @@ impl UiState {
                 "AntiLag" => s.anti_lag = !v.eq_ignore_ascii_case("false"),
                 "ShowHistory" => s.history = b,
                 "ReducedScale" => s.bar_scale = n.map_or(s.bar_scale, |n| n.clamp(70, 160) as u16),
-                "TempAlerts" => s.alerts = b,
-                "TempAlertSound" => s.alert_sound = !v.eq_ignore_ascii_case("false"),
+                "AlertPulse" => s.alerts = b,
+                "AlertEffect" => s.alert_style = n.map_or(s.alert_style, |n| n.clamp(0, 4) as u8),
+                // Avant la 1.22 : 0 (Halo) était écrit d'office, il laisse place à la respiration.
+                "AlertStyle" => s.alert_style = n.filter(|n| *n != 0).map_or(s.alert_style, |n| n.clamp(0, 4) as u8),
+                "AlertSound" => s.alert_sound = b,
                 "TempAlertCpu" => s.alert_cpu = n.map_or(s.alert_cpu, |n| n.clamp(50, 105) as u8),
                 "TempAlertGpu" => s.alert_gpu = n.map_or(s.alert_gpu, |n| n.clamp(50, 105) as u8),
                 "FpsOverlayTemps" => s.overlay_temps = b,
@@ -203,6 +208,15 @@ impl UiState {
                 _ => {
                     s.other.insert(k.to_string(), v.to_string());
                 }
+            }
+        }
+        // Réglages d'avant la 1.19 : le son n'est repris que si l'alerte était activée, et les
+        // anciens seuils par défaut laissent place au début du rouge.
+        if !text.contains("AlertPulse=") {
+            let has = |line: &str| text.lines().any(|l| l.trim().eq_ignore_ascii_case(line));
+            s.alert_sound = has("TempAlerts=True") && !has("TempAlertSound=False");
+            if (s.alert_cpu, s.alert_gpu) == (85, 83) {
+                (s.alert_cpu, s.alert_gpu) = (81, 80);
             }
         }
         s
@@ -239,8 +253,9 @@ impl UiState {
             format!("AntiLag={}", b(self.anti_lag)),
             format!("ShowHistory={}", b(self.history)),
             format!("ReducedScale={}", self.bar_scale),
-            format!("TempAlerts={}", b(self.alerts)),
-            format!("TempAlertSound={}", b(self.alert_sound)),
+            format!("AlertPulse={}", b(self.alerts)),
+            format!("AlertEffect={}", self.alert_style),
+            format!("AlertSound={}", b(self.alert_sound)),
             format!("TempAlertCpu={}", self.alert_cpu),
             format!("TempAlertGpu={}", self.alert_gpu),
             format!("FpsOverlayTemps={}", b(self.overlay_temps)),
@@ -255,5 +270,20 @@ impl UiState {
         lines.extend(self.disabled_storage.iter().map(|n| format!("DisabledStorage={}", b64_encode(n.as_bytes()))));
         lines.extend(self.other.iter().map(|(k, v)| format!("{k}={v}")));
         lines.join("\r\n") + "\r\n"
+    }
+}
+
+#[cfg(test)]
+mod alert_effect_tests {
+    use super::UiState;
+
+    #[test]
+    fn respiration_is_the_default_and_a_chosen_effect_is_kept() {
+        assert_eq!(UiState::parse("").alert_style, 4);
+        assert_eq!(UiState::parse("AlertStyle=0").alert_style, 4);
+        assert_eq!(UiState::parse("AlertStyle=2").alert_style, 2);
+        let mut halo = UiState::default();
+        halo.alert_style = 0;
+        assert_eq!(UiState::parse(&halo.serialize()).alert_style, 0);
     }
 }

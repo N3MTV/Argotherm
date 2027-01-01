@@ -1,6 +1,6 @@
 //! Page des réglages : onglets, retour aux valeurs toujours visible (bouton et Échap).
 use crate::ui::{App, FPS_COLORS};
-use crate::widgets::{bold, card, choice, glyph_button, rgb, switch, Dir, Glyph};
+use crate::widgets::{alert_mark, alert_phase, breathing, bold, card, choice, glyph_button, rgb, switch, Dir, Glyph};
 use argotherm_core::state::{UiState, REFRESH_CHOICES};
 use argotherm_core::theme::{look, FIRST_DESIGN, PALETTES, SKIN_NAMES};
 use eframe::egui::{self, ViewportCommand as Cmd};
@@ -60,8 +60,11 @@ impl App {
         });
         card(ui, fill, "ALERTES DE TEMPÉRATURE", |ui| {
             let s = &mut self.state;
-            switch(ui, &mut s.alerts, "Bordure rouge au-dessus du seuil", accent);
+            switch(ui, &mut s.alerts, "Signaler la valeur qui chauffe", accent);
             ui.add_enabled_ui(s.alerts, |ui| {
+                ui.label(egui::RichText::new("Effet").size(11.0));
+                choice(ui, &mut s.alert_style, &[(0, "Halo"), (1, "Pastille"), (2, "Trait"), (3, "Point"), (4, "Respiration")]);
+                alert_sample(ui, s.alert_style);
                 switch(ui, &mut s.alert_sound, "Son d'avertissement", accent);
                 ui.add(egui::Slider::new(&mut s.alert_cpu, 50..=105).suffix(" °C").text("CPU"));
                 ui.add(egui::Slider::new(&mut s.alert_gpu, 50..=105).suffix(" °C").text("GPU"));
@@ -272,4 +275,21 @@ impl App {
         });
         ui.label(format!("Argotherm V{}", argotherm_core::VERSION));
     }
+}
+
+/// Aperçu animé de l'effet choisi, sans attendre une surchauffe.
+fn alert_sample(ui: &mut egui::Ui, style: u8) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(130.0, 30.0), egui::Sense::hover());
+    let pulse = alert_phase(style, ui.input(|i| i.time));
+    let red = egui::Color32::from_rgb(0xf0, 0x46, 0x5a);
+    let ink = ui.visuals().text_color();
+    let label = ui.painter().layout_no_wrap("CPU".into(), egui::FontId::proportional(16.0), ink);
+    let value = ui.painter().layout_no_wrap("88°C".into(), egui::FontId::proportional(16.0), match style { 0 => ink, 4 => breathing(red, pulse), _ => red });
+    let left = egui::pos2(rect.left() + 8.0, rect.center().y - label.size().y / 2.0);
+    let second = left + egui::vec2(label.size().x + 12.0, 0.0);
+    let at = egui::Rect::from_min_size(second, value.size());
+    ui.painter().extend(alert_mark(style, at, egui::pos2(second.x - 6.0, at.center().y), red, pulse));
+    ui.painter().galley(left, label, ink);
+    ui.painter().galley(second, value, ink);
+    ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
 }

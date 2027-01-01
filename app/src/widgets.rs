@@ -219,3 +219,46 @@ pub fn brackets(painter: &egui::Painter, r: egui::Rect, color: Color32) {
         painter.line_segment([corner, corner + egui::vec2(0.0, 10.0 * dy)], s);
     }
 }
+
+/// Effet d'alerte autour d'une valeur, à peindre sous le texte. `pulse` va de 0 à 1.
+pub fn alert_mark(style: u8, value: egui::Rect, dot: egui::Pos2, red: Color32, pulse: f32) -> Vec<egui::Shape> {
+    let breath = 0.3 + 0.7 * pulse;
+    let soft = |rect: egui::Rect, radius: u8, blur: u8, strength: f32| {
+        egui::epaint::Shadow { offset: [0, 0], blur, spread: 1, color: red.gamma_multiply(strength * breath) }.as_shape(rect, radius).into()
+    };
+    match style {
+        // Halo : une lueur diffuse derrière la température.
+        0 => vec![soft(value.shrink2(egui::vec2(2.0, 3.0)), 8, 14, 0.85)],
+        // Pastille : fond arrondi translucide.
+        1 => {
+            let pill = value.expand2(egui::vec2(5.0, 0.0));
+            vec![
+                egui::Shape::rect_filled(pill, pill.height() / 2.0, red.gamma_multiply(0.16 + 0.22 * pulse)),
+                egui::Shape::rect_stroke(pill, pill.height() / 2.0, egui::Stroke::new(1.0_f32, red.gamma_multiply(0.35 + 0.35 * pulse)), egui::StrokeKind::Inside),
+            ]
+        }
+        // Trait lumineux sous la valeur.
+        2 => {
+            let line = egui::Rect::from_min_max(egui::pos2(value.left(), value.bottom() - 1.5), egui::pos2(value.right(), value.bottom() + 0.5));
+            vec![soft(line, 1, 8, 1.0), egui::Shape::rect_filled(line, 1.0, red.gamma_multiply(0.55 + 0.45 * pulse))]
+        }
+        // Point : un voyant.
+        3 => vec![
+            egui::Shape::circle_filled(dot, 5.5, red.gamma_multiply(0.3 * pulse)),
+            egui::Shape::circle_filled(dot, 3.0, red.gamma_multiply(0.55 + 0.45 * pulse)),
+        ],
+        // Respiration : seul le chiffre s'anime, rien autour.
+        _ => Vec::new(),
+    }
+}
+
+/// Phase de l'animation d'alerte à l'instant `time`, de 0 à 1. La respiration est plus lente.
+pub fn alert_phase(style: u8, time: f64) -> f32 {
+    let period = if style == 4 { 2.8 } else { 1.4 };
+    (0.5 - 0.5 * (time * std::f64::consts::TAU / period).cos()) as f32
+}
+
+/// Rouge qui s'éteint en partie puis revient, sans jamais devenir illisible.
+pub fn breathing(red: Color32, phase: f32) -> Color32 {
+    red.gamma_multiply(0.32 + 0.68 * phase)
+}

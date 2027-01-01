@@ -2,7 +2,7 @@
 use crate::fps_engine::Engine;
 use crate::overlay::{Config, Overlay};
 use crate::sensors::{self, Plan, Shared, Snapshot};
-use crate::widgets::{arrow_up, bold, brackets, glyph_button, gradient, rgb, ring, sparkline, triangle, Dir, Glyph};
+use crate::widgets::{alert_mark, alert_phase, breathing, arrow_up, bold, brackets, glyph_button, gradient, rgb, ring, sparkline, triangle, Dir, Glyph};
 use argotherm_core::fps::{self, Stats};
 use argotherm_core::rows::{Row, Value};
 use argotherm_core::state::UiState;
@@ -75,6 +75,10 @@ pub struct App {
     /// Numéro de la dernière demande de diagnostic et état affiché sous le bouton.
     pub diagnose: u32,
     pub diagnostic: Option<String>,
+    /// (processeur, carte graphique) en alerte.
+    hot: (bool, bool),
+    /// Phase de la pulsation d'alerte (0 à 1).
+    pulse: f32,
     /// Découpe demandée (vue classique) et découpe en place.
     shape: Shape,
     applied_shape: Shape,
@@ -95,7 +99,7 @@ fn plan_of(s: &UiState, open: &BTreeSet<String>, menu: bool, diagnose: u32) -> P
         diagnose,
         expanded: s.expanded && !menu,
         anti_lag: s.anti_lag,
-        background: s.alerts || (fps_on && s.fps_detached && s.overlay_temps),
+        background: (s.alerts && s.alert_sound) || (fps_on && s.fps_detached && s.overlay_temps),
         alerts: s.alerts.then(|| (f64::from(s.alert_cpu), f64::from(s.alert_gpu))),
         alert_sound: s.alert_sound,
         pinned: s.pinned,
@@ -175,6 +179,8 @@ pub fn run(dir: PathBuf, settings: PathBuf, demo: Option<PathBuf>, start_hidden:
                 quit,
                 diagnose: 0,
                 diagnostic: None,
+                hot: (false, false),
+                pulse: 0.0,
                 shape: None,
                 applied_shape: None,
                 dragging: false,
@@ -240,6 +246,33 @@ impl App {
         if self.look().light { rgb(self.palette().text) } else { Color32::WHITE }
     }
 
+    fn is_hot(&self, key: &str) -> bool {
+        (key == "CPU" && self.hot.0) || (key == "GPU" && self.hot.1)
+    }
+
+    /// Couleur d'une température en alerte : claire sur le halo, animée en mode respiration.
+    fn hot_ink(&self, key: &str, normal: Color32) -> Color32 {
+        if !self.is_hot(key) {
+            return normal;
+        }
+        match (self.state.alert_style, self.look().light) {
+            (0, false) => Color32::WHITE,
+            (0, true) => Color32::from_rgb(0x6b, 0x00, 0x14),
+            (4, _) => breathing(rgb(self.palette().temp[5]), self.pulse),
+            _ => normal,
+        }
+    }
+
+    /// Effet d'alerte de la ligne `key` si elle chauffe (vide sinon).
+    fn hot_shapes(&self, key: &str, value: egui::Rect, dot: egui::Pos2) -> Vec<egui::Shape> {
+        let hot = match key {
+            "CPU" => self.hot.0,
+            "GPU" => self.hot.1,
+            _ => false,
+        };
+        if hot { alert_mark(self.state.alert_style, value, dot, rgb(self.palette().temp[5]), self.pulse) } else { Vec::new() }
+    }
+
     fn value_color(&self, r: &Row) -> Color32 {
         let p = self.palette();
         match r.value {
@@ -288,7 +321,10 @@ impl App {
             }
             ui.label(bold(key, 17.0 * s).color(self.ink()));
             let text = value.map_or_else(|| "—".into(), |v| format!("{v:.0}°C"));
-            ui.label(bold(text, 17.0 * s).color(rgb(p.temp[temp_level(value, key)])));
+            let under = ui.painter().add(egui::Shape::Noop);
+            let shown = ui.label(bold(text, 17.0 * s).color(self.hot_ink(key, rgb(p.temp[temp_level(value, key)])))).rect;
+            let dot = egui::pos2(shown.left() - 2.5 * s, shown.top() + 4.0 * s);
+            ui.painter().set(under, egui::Shape::Vec(self.hot_shapes(key, shown, dot)));
             ui.add_space(5.0 * s);
         }
     }
@@ -343,7 +379,7 @@ impl App {
 
     /// Vue réduite « classique », aux mesures de la version d'origine : bandeau ARGOTHERM,
     /// CPU | GPU de part et d'autre d'un séparateur, flèche à cheval sur le bord du bas.
-    fn classic(&mut self, ui: &mut egui::Ui, rows: &[Row], stats: Stats, snapshot_alert: bool) -> egui::Vec2 {
+    fn classic(&mut self, ui: &mut egui::Ui, rows: &[Row], stats: Stats) -> egui::Vec2 {
         let (p, style, k) = (self.palette(), self.look(), self.scale);
         let fps = self.state.show_fps_compact && !self.state.fps_detached;
         let width = (188.0 * k).round();
@@ -364,8 +400,8 @@ impl App {
         painter.rect_filled(header, egui::CornerRadius { nw: round, ne: round, sw: 0, se: 0 }, rgb(p.card));
         // Bordure gris clair attachée à l'interface ; les designs gardent leur contour propre.
         let grey = if style.light { 0x94a3b8 } else { 0x6c6d70 };
-        let border = if snapshot_alert { rgb(p.temp[5]) } else { rgb(style.card_border.unwrap_or(grey)) };
-        painter.rect_stroke(card, radius, ((if snapshot_alert { 2.0 } else { 1.5 }) * k, border), egui::StrokeKind::Inside);
+        let border = rgb(style.card_border.unwrap_or(grey));
+        painter.rect_stroke(card, radius, (1.5 * k, border), egui::StrokeKind::Inside);
 
         painter.text(at(13.0, 13.0), egui::Align2::LEFT_CENTER, "ARGOTHERM", self.font(12.0 * k, true), self.ink());
         let button = |x: f32| egui::Rect::from_min_size(at(x, 3.0), egui::vec2(24.0, 20.0) * k);
@@ -391,11 +427,14 @@ impl App {
             let value = rows.iter().find(|r| r.key == key).and_then(Row::temperature);
             let text = value.map_or_else(|| "—".into(), |v| format!("{v:.0}°C"));
             let label = painter.layout_no_wrap(key.into(), self.font(15.0 * k, true), self.ink());
-            let color = rgb(p.temp[temp_level(value, key)]);
+            let color = self.hot_ink(key, rgb(p.temp[temp_level(value, key)]));
             let number = painter.layout_no_wrap(text, self.font(15.0 * k, true), color);
             let gap = 8.0 * k;
             let left = at(center, 36.0) - egui::vec2((label.size().x + gap + number.size().x) / 2.0, label.size().y / 2.0);
             let second = left + egui::vec2(label.size().x + gap, 0.0);
+            let value_rect = egui::Rect::from_min_size(second, number.size());
+            let dot = egui::pos2(second.x - gap / 2.0, second.y + number.size().y / 2.0);
+            painter.extend(self.hot_shapes(key, value_rect, dot));
             painter.galley(left, label, self.ink());
             painter.galley(second, number, color);
         }
@@ -600,18 +639,23 @@ impl App {
                 let column = rect.right() - if unit == "°C" { 18.0 } else { 0.0 };
                 let mut x = column;
                 if unit == "°C" {
-                    self.put(ui, egui::pos2(rect.right(), top - 1.0), unit, 11.0, false, ink);
+                    // En mode respiration, « °C » s'anime avec le chiffre.
+                    let unit_ink = if self.state.alert_style == 4 { self.hot_ink(&row.key, ink) } else { ink };
+                    self.put(ui, egui::pos2(rect.right(), top - 1.0), unit, 11.0, false, unit_ink);
                 } else if !unit.is_empty() {
                     x = self.put(ui, egui::pos2(rect.right(), top - 1.0), unit, 11.0, false, ink) - 4.0;
                 }
                 let size = if number.len() > 9 { 14.0 } else { 15.0 };
+                let width = ui.painter().layout_no_wrap(number.to_string(), self.font(size, true), ink).size().x;
+                let value_rect = egui::Rect::from_min_max(egui::pos2(x - width, top - size * 1.2), egui::pos2(x, top));
+                ui.painter().extend(self.hot_shapes(&row.key, value_rect, egui::pos2(value_rect.left() - 9.0, value_rect.center().y)));
                 if self.look().glow {
                     let halo = self.value_color(row).gamma_multiply(0.16);
                     for (dx, dy) in [(-1.6, 0.0), (1.6, 0.0), (0.0, -1.6), (0.0, 1.6), (-1.1, -1.1), (1.1, 1.1), (-1.1, 1.1), (1.1, -1.1)] {
                         self.put(ui, egui::pos2(x + dx, top + dy), number, size, true, halo);
                     }
                 }
-                self.put(ui, egui::pos2(x, top), number, size, true, self.value_color(row));
+                self.put(ui, egui::pos2(x, top), number, size, true, self.hot_ink(&row.key, self.value_color(row)));
                 let bottom = rect.bottom() + 1.0;
                 if let Some(max) = peak {
                     self.put(ui, egui::pos2(rect.right(), bottom - 1.0), "°C", 11.0, false, ink);
@@ -880,6 +924,8 @@ impl eframe::App for App {
             w.corner_radius = egui::CornerRadius::same(6);
         }
         ctx.set_visuals(visuals);
+        // Texte non sélectionnable : sinon il intercepte le déplacement et le double-clic.
+        ctx.all_styles_mut(|s| s.interaction.selectable_labels = false);
 
         let reduced = !self.menu && !self.state.expanded;
         let classic = reduced && !self.state.compact_bar;
@@ -887,12 +933,20 @@ impl eframe::App for App {
         self.scale = if reduced { f32::from(percent) / 100.0 } else { 1.0 };
         self.shape = None;
         let margin = if reduced { egui::Margin::symmetric((8.0 * self.scale) as i8, (3.0 * self.scale) as i8) } else { egui::Margin { left: 8, right: 8, top: 4, bottom: 8 } };
-        let border = if snapshot.alert { rgb(p.temp[5]) } else { rgb(p.border) };
+        // Pulsation de 1,4 s tant que l'alerte est active et que la fenêtre est visible.
+        self.hot = snapshot.alert;
+        let alerting = self.hot.0 || self.hot.1;
+        self.pulse = if alerting { alert_phase(self.state.alert_style, ctx.input(|i| i.time)) } else { 0.0 };
+        if alerting && !crate::win::window_hidden(crate::tray::TITLE) {
+            // La respiration demande plus d'images pour rester fluide.
+            ctx.request_repaint_after(Duration::from_millis(if self.state.alert_style == 4 { 33 } else { 50 }));
+        }
+        let border = rgb(p.border);
         // La vue classique dessine elle-même son fond et son contour.
         let margin = if classic { egui::Margin::ZERO } else { margin };
         let frame = egui::Frame::new()
             .fill(if style.gradient.is_some() { Color32::TRANSPARENT } else { rgb(p.background) })
-            .stroke((if snapshot.alert { 2.0 } else { 1.0 }, border))
+            .stroke((1.0_f32, border))
             .corner_radius(f32::from(style.window_radius))
             .inner_margin(margin);
         let frame = if classic { egui::Frame::new().fill(rgb(p.background)) } else { frame };
@@ -903,7 +957,7 @@ impl eframe::App for App {
                 let radius = f32::from(style.window_radius);
                 ui.painter().with_clip_rect(ctx.screen_rect()).add(gradient(ctx.screen_rect().shrink(0.5), radius, rgb(p.background), rgb(bottom)));
                 // Le contour passe par-dessus le dégradé.
-                ui.painter().with_clip_rect(ctx.screen_rect()).rect_stroke(ctx.screen_rect(), radius, (if snapshot.alert { 2.0 } else { 1.0 }, border), egui::StrokeKind::Inside);
+                ui.painter().with_clip_rect(ctx.screen_rect()).rect_stroke(ctx.screen_rect(), radius, (1.0_f32, border), egui::StrokeKind::Inside);
             }
             if p.mono {
                 ui.style_mut().override_font_id = Some(egui::FontId::monospace(12.0));
@@ -935,11 +989,11 @@ impl eframe::App for App {
                 spacing.button_padding = egui::vec2(3.0, 0.0);
                 spacing.item_spacing = egui::vec2(8.0, 2.0) * self.scale;
                 if classic {
-                    size = self.classic(ui, &snapshot.rows, stats, snapshot.alert);
+                    size = self.classic(ui, &snapshot.rows, stats);
                 } else {
                     let content = self.compact_bar(ui, &snapshot.rows, stats);
                     // Deux fois l'épaisseur du contour : pas un pixel de trop en bas ni à droite.
-                    size = (content + margin.sum() + egui::Vec2::splat(if snapshot.alert { 4.0 } else { 2.0 })).ceil();
+                    size = (content + margin.sum() + egui::Vec2::splat(2.0)).ceil();
                 }
             }
         });

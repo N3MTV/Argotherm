@@ -288,3 +288,16 @@ fn temperature_colours_follow_v2_scale() {
     assert_eq!(levels("GPU", &[35.0, 36.0, 59.0, 60.0, 69.0, 70.0, 79.0, 80.0]), [1, 2, 2, 3, 3, 4, 4, 5]);
     assert_eq!(temp_level(Some(70.6), "CPU"), 4);
 }
+
+#[test]
+fn pulse_alert_defaults_and_migration() {
+    use argotherm_core::state::UiState;
+    let old = UiState::parse("TempAlerts=False\r\nTempAlertSound=True\r\nTempAlertCpu=85\r\nTempAlertGpu=83\r\n");
+    assert!(old.alerts && !old.alert_sound);
+    assert_eq!((old.alert_cpu, old.alert_gpu), (81, 80));
+    let kept = UiState::parse("TempAlerts=True\r\nTempAlertSound=True\r\nTempAlertCpu=90\r\n");
+    assert!(kept.alert_sound && kept.alert_cpu == 90);
+    let mut off = old;
+    off.alerts = false;
+    assert!(!UiState::parse(&off.serialize()).alerts);
+}
