@@ -32,7 +32,7 @@ if errorlevel 1 (
 )
 
 echo.
-echo Termine : Distribution\Installer Argotherm.exe
+echo Termine : l'installeur Installer.Argotherm.[version].exe est dans le dossier Distribution.
 start "" explorer "%~dp0Distribution"
 pause
 exit /b 0

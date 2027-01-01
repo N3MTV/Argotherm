@@ -75,7 +75,7 @@ fn dist() -> Res {
     copy(release().join("argotherm-uninstaller.exe"), build_dir.join("Désinstaller Argotherm.exe"))?;
     cargo(&["build", "--release", "-p", "argotherm-installer"], Some(&build_dir))?;
     remove("Distribution")?;
-    let target = root().join("Distribution/Installer Argotherm.exe");
+    let target = root().join(concat!("Distribution/Installer.Argotherm.", env!("CARGO_PKG_VERSION"), ".exe"));
     copy(release().join("argotherm-installer.exe"), target.clone())?;
     println!("Distribution créée : {}", target.display());
     Ok(())

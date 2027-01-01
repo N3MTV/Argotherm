@@ -1,4 +1,4 @@
-# Argotherm 1.25.0 – Rust port
+# Argotherm 1.26.0 – Rust port
 
 ## Anti-lag, overlay et menu
 
@@ -17,7 +17,7 @@ Install [Rust](https://rustup.rs) (MSVC toolchain) and the .NET 10 SDK, then in 
 
     cargo run -p xtask -- build    # BUILD\Argotherm.exe and its files
     cargo run -p xtask -- run      # build if needed, start as administrator
-    cargo run -p xtask -- dist     # Distribution\Installer Argotherm.exe
+    cargo run -p xtask -- dist     # Distribution\Installer.Argotherm.<version>.exe
     cargo run -p xtask -- clean
 
 `cargo run -p xtask` alone shows a menu. The version number lives only in `Cargo.toml`.
@@ -76,6 +76,6 @@ https://github.com/N3MTV/Argotherm/releases et propose de la télécharger et de
 Pour publier une version :
 
 1. Augmenter `version` dans `Cargo.toml`, puis lancer `COMPILER.bat`.
-2. Créer une release avec une étiquette numérotée (`v1.25.0`).
-3. Y joindre `Distribution\Installer Argotherm.exe` et la publier comme « latest »
+2. Créer une release avec une étiquette numérotée (`v1.26.0`).
+3. Y joindre `Distribution\Installer.Argotherm.<version>.exe` et la publier comme « latest »
    (ni brouillon ni pré-version).

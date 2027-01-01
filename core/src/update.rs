@@ -48,7 +48,10 @@ pub fn parse_release(json: &str) -> Option<Release> {
         .chain(assets.iter().map(|a| a["name"].as_str()))
         .flatten()
         .find_map(version_in)?;
-    let installer = assets.iter().find_map(|a| {
+    // Plusieurs installateurs peuvent rester joints : le dernier envoyé l'emporte.
+    let mut newest: Vec<&Value> = assets.iter().collect();
+    newest.sort_by(|a, b| b["updated_at"].as_str().cmp(&a["updated_at"].as_str()));
+    let installer = newest.into_iter().find_map(|a| {
         let name = a["name"].as_str()?.to_ascii_lowercase();
         let url = a["browser_download_url"].as_str()?;
         let ours = url.to_ascii_lowercase().starts_with(DOWNLOADS);
@@ -100,6 +103,13 @@ mod tests {
         let named = parse_release(&json("Surveillance", "argotherm-1.30.0.zip", good)).unwrap();
         assert_eq!((named.version.as_str(), named.installer), ("1.30.0", None));
         assert_eq!(parse_release(r#"{"message":"Not Found"}"#), None);
+    }
+
+    #[test]
+    fn the_last_uploaded_installer_wins() {
+        let asset = |file: &str, date: &str| format!(r#"{{"name":"{file}","updated_at":"{date}","size":3,"browser_download_url":"https://github.com/N3MTV/Argotherm/releases/download/v2/{file}"}}"#);
+        let json = format!(r#"{{"tag_name":"v2.0","assets":[{},{}]}}"#, asset("Installer.old.exe", "2027-01-01T20:00:00Z"), asset("Installer.new.exe", "2027-01-01T21:00:00Z"));
+        assert!(parse_release(&json).unwrap().installer.unwrap().url.ends_with("Installer.new.exe"));
     }
 
     #[test]
