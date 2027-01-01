@@ -90,6 +90,16 @@ impl Updater {
                     let _ = std::fs::remove_file(&path);
                     return Err("Fichier téléchargé incomplet ou modifié".to_string());
                 }
+                // Un ancien installateur joint par erreur réinstallerait la même version en boucle.
+                if let Some(found) = crate::win::file_version(&path) {
+                    if !update::is_newer(&found, argotherm_core::VERSION) {
+                        let _ = std::fs::remove_file(&path);
+                        return Err(format!(
+                            "L'installateur publié avec la version {} contient en réalité la {found}.\nIl faut joindre le bon fichier à la publication sur GitHub.",
+                            release.version
+                        ));
+                    }
+                }
                 std::process::Command::new(&path).arg("/update").current_dir(parent).spawn().map_err(|e| e.to_string())
             })();
             match result {

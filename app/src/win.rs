@@ -134,6 +134,26 @@ mod imp {
         let _ = super::hidden("explorer.exe").arg(url).spawn();
     }
 
+    /// Version inscrite dans les propriétés d'un exécutable.
+    pub fn file_version(path: &std::path::Path) -> Option<String> {
+        use windows_sys::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW, VS_FIXEDFILEINFO};
+        let file = wide(&path.to_string_lossy());
+        let root = wide("\\");
+        unsafe {
+            let size = GetFileVersionInfoSizeW(file.as_ptr(), std::ptr::null_mut());
+            let mut data = vec![0u8; size as usize];
+            if size == 0 || GetFileVersionInfoW(file.as_ptr(), 0, size, data.as_mut_ptr().cast()) == 0 {
+                return None;
+            }
+            let (mut info, mut len) = (std::ptr::null_mut(), 0u32);
+            if VerQueryValueW(data.as_ptr().cast(), root.as_ptr(), &mut info, &mut len) == 0 || (len as usize) < std::mem::size_of::<VS_FIXEDFILEINFO>() {
+                return None;
+            }
+            let v = std::ptr::read_unaligned(info.cast::<VS_FIXEDFILEINFO>());
+            Some(format!("{}.{}.{}", v.dwFileVersionMS >> 16, v.dwFileVersionMS & 0xffff, v.dwFileVersionLS >> 16))
+        }
+    }
+
     pub fn show_window(title: &str) {
         if let Some(hwnd) = find(title, false) {
             unsafe {
@@ -432,6 +452,9 @@ mod imp {
         None
     }
     pub fn show_window(_: &str) {}
+    pub fn file_version(_: &std::path::Path) -> Option<String> {
+        None
+    }
     pub fn ask(_: &str) -> bool {
         false
     }

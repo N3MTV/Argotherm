@@ -1,4 +1,4 @@
-# Argotherm 1.24.0 – Rust port
+# Argotherm 1.25.0 – Rust port
 
 ## Anti-lag, overlay et menu
 
@@ -76,6 +76,6 @@ https://github.com/N3MTV/Argotherm/releases et propose de la télécharger et de
 Pour publier une version :
 
 1. Augmenter `version` dans `Cargo.toml`, puis lancer `COMPILER.bat`.
-2. Créer une release avec une étiquette numérotée (`v1.24.0`).
+2. Créer une release avec une étiquette numérotée (`v1.25.0`).
 3. Y joindre `Distribution\Installer Argotherm.exe` et la publier comme « latest »
    (ni brouillon ni pré-version).
