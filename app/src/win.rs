@@ -111,6 +111,29 @@ mod imp {
         }
     }
 
+    fn message(text: &str, flags: u32) -> i32 {
+        use windows_sys::Win32::UI::WindowsAndMessaging::MessageBoxW;
+        // Titre différent de la fenêtre principale, sinon elle serait découpée à sa forme.
+        let (text, title) = (wide(text), wide("Mise à jour Argotherm"));
+        // Sans fenêtre parente : elle s'affiche même quand Argotherm est rangé.
+        unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), flags) }
+    }
+
+    pub fn ask(text: &str) -> bool {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{IDYES, MB_ICONINFORMATION, MB_TOPMOST, MB_YESNO};
+        message(text, MB_YESNO | MB_ICONINFORMATION | MB_TOPMOST) == IDYES
+    }
+
+    pub fn alert(text: &str) {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONWARNING, MB_OK, MB_TOPMOST};
+        message(text, MB_OK | MB_ICONWARNING | MB_TOPMOST);
+    }
+
+    /// Ouvre une adresse dans le navigateur.
+    pub fn open(url: &str) {
+        let _ = super::hidden("explorer.exe").arg(url).spawn();
+    }
+
     pub fn show_window(title: &str) {
         if let Some(hwnd) = find(title, false) {
             unsafe {
@@ -409,6 +432,11 @@ mod imp {
         None
     }
     pub fn show_window(_: &str) {}
+    pub fn ask(_: &str) -> bool {
+        false
+    }
+    pub fn alert(_: &str) {}
+    pub fn open(_: &str) {}
     pub fn window_hidden(_: &str) -> bool {
         false
     }

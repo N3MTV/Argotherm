@@ -9,6 +9,7 @@ mod overlay;
 mod sensors;
 mod tray;
 mod ui;
+mod update;
 mod widgets;
 mod win;
 

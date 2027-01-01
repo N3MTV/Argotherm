@@ -1,12 +1,12 @@
 //! Page des réglages : onglets, retour aux valeurs toujours visible (bouton et Échap).
 use crate::ui::{App, FPS_COLORS};
+use crate::update::Status;
 use crate::widgets::{alert_mark, alert_phase, breathing, bold, card, choice, glyph_button, rgb, switch, Dir, Glyph};
 use argotherm_core::state::{UiState, REFRESH_CHOICES};
 use argotherm_core::theme::{look, FIRST_DESIGN, PALETTES, SKIN_NAMES};
 use eframe::egui::{self, ViewportCommand as Cmd};
 
 const TABS: [&str; 5] = ["Général", "Affichage", "FPS", "Capteurs", "Aide"];
-const UPDATES_URL: &str = "https://app.mediafire.com/folder/3st2f2r2wtxhp";
 
 impl App {
     pub fn menu_page(&mut self, ui: &mut egui::Ui) {
@@ -54,6 +54,9 @@ impl App {
             switch(ui, &mut self.state.minimize_to_tray, "× range dans la zone de notification", accent);
             switch(ui, &mut self.state.pinned, "Toujours devant les autres fenêtres", accent);
         });
+        if matches!(self.updater.status(), Status::Available(_) | Status::Downloading) {
+            card(ui, fill, "NOUVELLE VERSION", |ui| self.updates(ui));
+        }
         card(ui, fill, "PERFORMANCES", |ui| {
             switch(ui, &mut self.state.anti_lag, "Anti-lag clavier et jeu", accent);
             ui.label(egui::RichText::new("Espace les lectures quand une autre fenêtre est active.").size(11.0));
@@ -70,6 +73,38 @@ impl App {
                 ui.add(egui::Slider::new(&mut s.alert_gpu, 50..=105).suffix(" °C").text("GPU"));
             });
         });
+    }
+
+    fn updates(&mut self, ui: &mut egui::Ui) {
+        let status = self.updater.status();
+        let wide = |text: String| egui::Button::new(text).min_size(egui::vec2(220.0, 28.0));
+        match &status {
+            Status::Idle => {}
+            Status::Checking => {
+                ui.label("Recherche en cours…");
+            }
+            Status::UpToDate => {
+                ui.label("Argotherm est à jour.");
+            }
+            Status::Downloading => {
+                ui.label("Téléchargement… Argotherm redémarrera tout seul.");
+            }
+            Status::Failed(error) => {
+                ui.label(egui::RichText::new(format!("Échec : {error}")).size(11.0));
+            }
+            Status::Available(release) => {
+                let text = if release.installer.is_some() { "Télécharger et installer" } else { "Ouvrir la page de téléchargement" };
+                ui.label(bold(&format!("Version {} disponible", release.version), 13.0));
+                if ui.add(wide(text.to_string())).clicked() {
+                    self.updater.install(release.clone());
+                }
+            }
+        }
+        let accent = rgb(look(self.state.skin).accent);
+        switch(ui, &mut self.state.check_updates, "Vérifier au démarrage", accent);
+        if ui.add(wide("Vérifier maintenant".to_string())).clicked() {
+            self.updater.check(false);
+        }
     }
 
     fn display(&mut self, ui: &mut egui::Ui, accent: egui::Color32, fill: egui::Color32) {
@@ -224,6 +259,7 @@ impl App {
     }
 
     fn help(&mut self, ui: &mut egui::Ui, fill: egui::Color32) {
+        card(ui, fill, "MISES À JOUR", |ui| self.updates(ui));
         card(ui, fill, "OUTILS", |ui| {
             let wide = |text: &str| egui::Button::new(text).min_size(egui::vec2(220.0, 28.0));
             if ui.add(wide("Actualiser les capteurs")).clicked() {
@@ -249,9 +285,6 @@ impl App {
                 if let Some(dir) = crate::log::dir() {
                     let _ = crate::win::hidden("explorer.exe").arg(dir).spawn();
                 }
-            }
-            if ui.add(wide("Vérifier les mises à jour")).clicked() {
-                ui.ctx().open_url(egui::OpenUrl::new_tab(UPDATES_URL));
             }
             // Deux clics, pour ne pas tout perdre par erreur.
             let text = if self.confirm_reset { "Cliquer encore pour confirmer" } else { "Réinitialiser les réglages" };

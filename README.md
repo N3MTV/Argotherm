@@ -1,4 +1,4 @@
-# Argotherm 1.22.0 – Rust port
+# Argotherm 1.23.0 – Rust port
 
 ## Anti-lag, overlay et menu
 
@@ -66,3 +66,16 @@ When motherboard probes have generic names (`Temperature #1…#3`), the fallback
 6. `dist`, then install over the old version and uninstall. Keep a copy of the C# installer to roll back.
 
 If a value is wrong, run with `--debug` and send `releve.json`.
+
+## Mises à jour
+
+Au démarrage, Argotherm regarde la dernière publication de
+https://github.com/N3MTV/Argotherm/releases et propose de la télécharger et de l'installer
+(désactivable dans Réglages → Aide → Mises à jour).
+
+Pour publier une version :
+
+1. Augmenter `version` dans `Cargo.toml`, puis lancer `COMPILER.bat`.
+2. Créer une release avec une étiquette numérotée (`v1.24.0`).
+3. Y joindre `Distribution\Installer Argotherm.exe` et la publier comme « latest »
+   (ni brouillon ni pré-version).

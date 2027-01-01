@@ -34,7 +34,9 @@ fn close_running() -> Result<bool, String> {
         std::thread::sleep(Duration::from_secs(2));
     }
     for image in ["Argotherm.exe", "ArgothermSensors.exe", "PresentMon-2.5.1-x64.exe"] {
-        succeeds("taskkill.exe", &["/F", "/T", "/IM", image]);
+        // Pas de /T sur Argotherm : la mise à jour automatique est lancée par lui.
+        let tree: &[&str] = if image == "Argotherm.exe" { &["/F", "/IM"] } else { &["/F", "/T", "/IM"] };
+        succeeds("taskkill.exe", &[tree, &[image]].concat());
     }
     std::thread::sleep(Duration::from_millis(800));
     if running("Argotherm.exe") {
@@ -125,7 +127,9 @@ fn install(dir: &Path, desktop: bool, menu: bool, log: &Sender<String>) -> Resul
         let was_running = close_running()?;
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         say("Nettoyage des anciens fichiers...");
-        for f in remove_files(dir, KNOWN_FILES) {
+        // Le téléchargement en cours d'exécution reste en place.
+        let old: Vec<&str> = KNOWN_FILES.iter().copied().filter(|f| *f != argotherm_core::update::SETUP_FILE).collect();
+        for f in remove_files(dir, &old) {
             say(&format!("  non supprimé : {f}"));
         }
         say("Extraction des fichiers...");
@@ -180,6 +184,8 @@ struct App {
     lines: Vec<String>,
     job: Option<(Receiver<String>, std::thread::JoinHandle<Result<(), String>>)>,
     done: bool,
+    /// Lancé par Argotherm : installe sans question puis relance.
+    auto: bool,
     error: Option<String>,
 }
 
@@ -319,7 +325,16 @@ impl eframe::App for App {
             if let Some((rx, thread)) = self.job.take() {
                 self.lines.extend(rx.try_iter());
                 match thread.join() {
-                    Ok(Ok(())) => self.done = true,
+                    Ok(Ok(())) => {
+                        self.done = true;
+                        if self.auto {
+                            if !running("Argotherm.exe") {
+                                let dir = Path::new(self.dir.trim());
+                                let _ = Command::new(dir.join("Argotherm.exe")).current_dir(dir).spawn();
+                            }
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        }
+                    }
                     Ok(Err(e)) => self.error = Some(e),
                     Err(_) => self.error = Some("Arrêt inattendu".into()),
                 }
@@ -381,7 +396,13 @@ pub fn run() {
                 let image = egui::ColorImage::from_rgba_unmultiplied([96, 96], i.as_raw());
                 cc.egui_ctx.load_texture("logo", image, egui::TextureOptions::LINEAR)
             });
-            Ok(Box::new(App { dir, desktop: true, menu: true, previous, logo, lines: Vec::new(), job: None, done: false, error: None }))
+            // Les raccourcis existants restent tels quels lors d'une mise à jour automatique.
+            let auto = previous.version.is_some() && std::env::args().any(|a| a == "/update");
+            let mut app = App { dir, desktop: !auto, menu: !auto, previous, logo, lines: Vec::new(), job: None, done: false, auto, error: None };
+            if auto {
+                app.start_install();
+            }
+            Ok(Box::new(app))
         }),
     );
 }

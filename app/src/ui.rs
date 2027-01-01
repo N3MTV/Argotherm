@@ -72,6 +72,7 @@ pub struct App {
     overlay: Option<Overlay>,
     start_hidden: bool,
     quit: Arc<AtomicBool>,
+    pub updater: crate::update::Updater,
     /// Numéro de la dernière demande de diagnostic et état affiché sous le bouton.
     pub diagnose: u32,
     pub diagnostic: Option<String>,
@@ -141,6 +142,7 @@ pub fn run(dir: PathBuf, settings: PathBuf, demo: Option<PathBuf>, start_hidden:
     }
     let options = eframe::NativeOptions { viewport, ..Default::default() };
 
+    let demo_mode = demo.is_some();
     eframe::run_native(
         crate::tray::TITLE,
         options,
@@ -151,6 +153,12 @@ pub fn run(dir: PathBuf, settings: PathBuf, demo: Option<PathBuf>, start_hidden:
             let repaint = ctx.clone();
             let plan = sensors::spawn(dir.clone(), demo, plan_of(&state, &open_groups, false, 0), shared.clone(), move || repaint.request_repaint());
             let quit = Arc::new(AtomicBool::new(false));
+            let again = ctx.clone();
+            let updater = crate::update::Updater::new(dir.clone(), quit.clone(), move || again.request_repaint());
+            // Pas de réseau en mode démonstration.
+            if state.check_updates && !demo_mode {
+                updater.check(true);
+            }
             let _tray = crate::tray::create(quit.clone(), move || ctx.request_repaint());
             let icons = icons!(cc.egui_ctx, "CPU" => "CPU", "GPU" => "GPU", "CM" => "CM", "REFR" => "REFR", "RAM" => "RAM", "NVME" => "NVMe", "SSD" => "SSD", "HDD" => "HDD");
             Ok(Box::new(App {
@@ -177,6 +185,7 @@ pub fn run(dir: PathBuf, settings: PathBuf, demo: Option<PathBuf>, start_hidden:
                 overlay: None,
                 start_hidden,
                 quit,
+                updater,
                 diagnose: 0,
                 diagnostic: None,
                 hot: (false, false),

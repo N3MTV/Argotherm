@@ -12,6 +12,7 @@ pub mod rules;
 pub mod state;
 pub mod text;
 pub mod theme;
+pub mod update;
 
 pub const APP_NAME: &str = "Argotherm";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

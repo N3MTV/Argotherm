@@ -17,6 +17,7 @@ pub const KNOWN_FILES: &[&str] = &[
     "PresentMon-2.5.1-x64.exe",
     "PresentMon/PresentMon-2.5.1-x64.exe",
     UNINSTALLER,
+    crate::update::SETUP_FILE,
     "DÃ©sinstaller Argotherm.exe",
     "Desinstaller Argotherm.exe",
     "Icons/Argotherm.ico",
@@ -53,7 +54,7 @@ pub fn remove_files<S: AsRef<str>>(dir: &Path, files: &[S]) -> Vec<String> {
             failed.push(rel.as_ref().to_string());
         }
     }
-    for sub in ["Icons", "PresentMon"] {
+    for sub in ["Icons", "PresentMon", "update"] {
         // remove_dir échoue si le dossier contient encore des fichiers : c'est voulu.
         let _ = std::fs::remove_dir(dir.join(sub));
     }
