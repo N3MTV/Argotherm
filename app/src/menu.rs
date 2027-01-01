@@ -3,7 +3,7 @@ use crate::ui::{App, FPS_COLORS};
 use crate::update::Status;
 use crate::widgets::{alert_mark, alert_phase, breathing, bold, card, choice, glyph_button, rgb, switch, Dir, Glyph};
 use argotherm_core::state::{UiState, REFRESH_CHOICES};
-use argotherm_core::theme::{look, FIRST_DESIGN, PALETTES, SKIN_NAMES};
+use argotherm_core::theme::{look, COLOR_SKINS, DESIGN_SKINS, PALETTES, SKIN_NAMES};
 use eframe::egui::{self, ViewportCommand as Cmd};
 
 const TABS: [&str; 5] = ["Général", "Affichage", "FPS", "Capteurs", "Aide"];
@@ -127,15 +127,15 @@ impl App {
         card(ui, fill, "APPARENCE", |ui| {
             ui.add(egui::Slider::new(&mut self.state.transparency, 0..=10).text("Transparence"));
             ui.label(bold("Designs", 12.0));
-            self.skins(ui, FIRST_DESIGN..SKIN_NAMES.len(), accent);
+            self.skins(ui, &DESIGN_SKINS, accent);
             ui.label(bold("Couleurs classiques", 12.0));
-            self.skins(ui, 0..FIRST_DESIGN, accent);
+            self.skins(ui, &COLOR_SKINS, accent);
         });
     }
 
-    fn skins(&mut self, ui: &mut egui::Ui, range: std::ops::Range<usize>, accent: egui::Color32) {
+    fn skins(&mut self, ui: &mut egui::Ui, skins: &[usize], accent: egui::Color32) {
         ui.horizontal_wrapped(|ui| {
-            for i in range {
+            for i in skins.iter().copied() {
                 let (palette, style) = (&PALETTES[i], look(i));
                 let selected = self.state.skin == i;
                 let border = if selected { accent } else { rgb(style.card_border.unwrap_or(palette.border)) };

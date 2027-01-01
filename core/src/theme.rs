@@ -1,9 +1,12 @@
 //! Habillages (couleurs et mise en forme) et seuils de couleur des températures.
 
-pub const SKIN_NAMES: [&str; 17] = ["Atelier", "Terminal", "Studio", "HUD", "Graphite", "Paper", "Ember", "Nord", "OLED", "Olive", "Sakura", "Aurora", "Néon", "Carbone", "Titane", "Cristal", "Hologramme"];
+pub const SKIN_NAMES: [&str; 27] = ["Atelier", "Terminal", "Studio", "HUD", "Graphite", "Paper", "Ember", "Nord", "OLED", "Olive", "Sakura", "Aurora", "Néon", "Carbone", "Titane", "Cristal", "Hologramme", "Océan", "Émeraude", "Améthyste", "Saphir", "Cuivre", "Lin", "Synthwave", "Matrix", "Lave", "Glacier"];
 
-/// Les habillages à partir de cet indice changent aussi la mise en forme.
-pub const FIRST_DESIGN: usize = 11;
+/// Habillages qui ne changent que les couleurs, dans l'ordre du menu.
+/// Les indices sont enregistrés dans les réglages : on ajoute à la fin, sans renuméroter.
+pub const COLOR_SKINS: [usize; 17] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 17, 18, 19, 20, 21, 22];
+/// Habillages qui changent aussi la mise en forme.
+pub const DESIGN_SKINS: [usize; 10] = [11, 12, 13, 14, 15, 16, 23, 24, 25, 26];
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Gauge {
@@ -41,6 +44,11 @@ pub fn look(skin: usize) -> Look {
     let design = Look { strip: false, ..classic };
     match skin {
         5 => Look { accent: 0x4a3f8c, light: true, ..classic },
+        22 => Look { accent: 0x9a5b2e, light: true, ..classic },
+        23 => Look { window_radius: 16, card_radius: 12, card_border: Some(0x8a2f8f), gradient: Some(0x4a1534), accent: 0xff7ac6, gauge: Gauge::Line, glow: true, ..design },
+        24 => Look { window_radius: 2, card_radius: 0, card_border: Some(0x146b33), accent: 0x3dff88, gauge: Gauge::Segments, brackets: true, ..design },
+        25 => Look { window_radius: 12, card_radius: 8, card_border: Some(0x7a3418), gradient: Some(0x3a0f05), accent: 0xff6a2a, gauge: Gauge::Segments, ..design },
+        26 => Look { window_radius: 20, card_radius: 18, card_border: Some(0xb9dbea), gradient: Some(0xcfe6f3), accent: 0x0284c7, gauge: Gauge::Line, light: true, ..design },
         11 => Look { window_radius: 18, card_radius: 16, card_border: Some(0x4a4f8a), gradient: Some(0x0f3d4a), accent: 0x7c8cff, gauge: Gauge::Ring, ..design },
         12 => Look { window_radius: 3, card_radius: 2, card_border: Some(0x3a1f55), gradient: Some(0x14041f), accent: 0xff2fd0, gauge: Gauge::Segments, glow: true, brackets: true, ..design },
         13 => Look { window_radius: 10, card_radius: 6, card_border: Some(0x30343b), accent: 0x3b82f6, gauge: Gauge::Line, ..classic },
@@ -74,7 +82,7 @@ macro_rules! p {
     };
 }
 
-pub const PALETTES: [Palette; 17] = [
+pub const PALETTES: [Palette; 27] = [
     p!(0x212125 0x1a1a1e 0x161619 0x2a2a30 0xe8e8e8 0xc8d0e8 0x737380 0x6fc5af 0x9b8cff [0x737380 0x5a9bf0 0xffffff 0xf5c542 0xff8438 0xf0465a] 0x2a2a32 0x3a3a44 false),
     p!(0x000000 0x050505 0x0a0a0a 0x333333 0xd0d0d0 0xc4a574 0x7a7a7a 0x6fc5af 0xc4a574 [0x666666 0x5a9bf0 0xffffff 0xf5c542 0xff8438 0xf0465a] 0x1a1a1a 0x222222 true),
     p!(0x2b2d31 0x25262a 0x313338 0x3f4147 0xf2f3f5 0xb5bac1 0x80848e 0x57c5a0 0x8b9cff [0x80848e 0x5a9bf0 0xffffff 0xf5c542 0xff8438 0xf0465a] 0x3a3c42 0x3d3f45 false),
@@ -98,6 +106,26 @@ pub const PALETTES: [Palette; 17] = [
     p!(0xf6f8fc 0xeef2f8 0xffffff 0xd7deea 0x0f172a 0x334155 0x64748b 0x0f766e 0x4338ca [0x64748b 0x1d5fc4 0x1f2937 0x8a6500 0xb84d0a 0xc01f35] 0xe2e8f0 0xdbe4f0 false),
     // Hologramme
     p!(0x061a2b 0x04121f 0x082338 0x14708a 0xeaffff 0x8cf3ff 0x5a9fb0 0x4dffd2 0x7ae7ff [0x5a9fb0 0x5a9bf0 0xffffff 0xf5c542 0xff8438 0xf0465a] 0x0f3a52 0x145070 false),
+    // Océan
+    p!(0x0b1a2a 0x081422 0x0f2438 0x1e4460 0xe6f4ff 0x9cc8e8 0x5d7f99 0x4fd1c5 0x5ab8ff [0x5d7f99 0x5a9bf0 0xffffff 0xf5c542 0xff8438 0xf0465a] 0x163049 0x22486a false),
+    // Émeraude
+    p!(0x0c1a16 0x081310 0x11251f 0x1f4a3d 0xe8fbf3 0x9fd8c2 0x5f8a7a 0x5eead4 0x34d399 [0x5f8a7a 0x5a9bf0 0xffffff 0xf5c542 0xff8438 0xf0465a] 0x173329 0x21493b false),
+    // Améthyste
+    p!(0x1a1224 0x130d1b 0x231833 0x44305f 0xf3ecff 0xcbb3ee 0x846f9e 0x7dd3c0 0xb98cff [0x846f9e 0x5a9bf0 0xffffff 0xf5c542 0xff8438 0xf0465a] 0x2f2144 0x46316a false),
+    // Saphir
+    p!(0x0d1130 0x090c24 0x141a42 0x2c386e 0xeef1ff 0xb4bfee 0x707aa8 0x5fd0d8 0x6e8bff [0x707aa8 0x5a9bf0 0xffffff 0xf5c542 0xff8438 0xf0465a] 0x1e2656 0x303b78 false),
+    // Cuivre
+    p!(0x1b1512 0x14100d 0x261d18 0x4d382b 0xf7ede4 0xdfb897 0x93776a 0x7fc8a9 0xe08a55 [0x93776a 0x5a9bf0 0xffffff 0xf5c542 0xff8438 0xf0465a] 0x35271f 0x523a2c false),
+    // Lin
+    p!(0xf3ede2 0xe9e1d2 0xfbf7ef 0xd8ccb8 0x33291f 0x695a48 0x8d8070 0x2f6f5e 0x9a5b2e [0x8d8070 0x1d5fc4 0x1f2937 0x8a6500 0xb84d0a 0xc01f35] 0xe0d6c4 0xe6ddcc false),
+    // Synthwave
+    p!(0x1f0f38 0x160a29 0x2a1648 0x6b2f7a 0xfff0fb 0xffb3e6 0xa37ab5 0x5ef2e0 0xff9e64 [0xa37ab5 0x5a9bf0 0xffffff 0xf5c542 0xff8438 0xf0465a] 0x38205c 0x52307f false),
+    // Matrix
+    p!(0x010804 0x000502 0x04140a 0x0f4a25 0xd8ffe4 0x6ee79a 0x3f8a5a 0x5eead4 0x3dff88 [0x3f8a5a 0x5a9bf0 0xffffff 0xf5c542 0xff8438 0xf0465a] 0x082413 0x0d3a1f true),
+    // Lave
+    p!(0x1c0d08 0x130805 0x27120b 0x5c2a16 0xfff1e8 0xffc2a1 0x9c7363 0x7fd4b8 0xff7a45 [0x9c7363 0x5a9bf0 0xffffff 0xf5c542 0xff8438 0xf0465a] 0x38190e 0x552514 false),
+    // Glacier
+    p!(0xeef7fb 0xe2f0f7 0xffffff 0xc6e0ec 0x0b2536 0x2b506a 0x5f7f92 0x0f766e 0x0369a1 [0x5f7f92 0x1d5fc4 0x1f2937 0x8a6500 0xb84d0a 0xc01f35] 0xd8ebf4 0xcde4f0 false),
 ];
 
 /// Indice dans `Palette::temp` selon la catégorie de la ligne.
